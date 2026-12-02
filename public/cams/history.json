@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-03T06:07:35.926395+09:00",
+  "updatedAt": "2026-12-03T06:55:58.382655+09:00",
   "cameras": {
     "oshidomari": {
       "name": "鴛泊（本泊・北）",
@@ -42,34 +42,34 @@
     "oshidomari": {
       "status": "active",
       "lastValidAt": "2026-12-03 06:00",
-      "updatedAt": "2026-12-03T06:07:35.926395+09:00"
+      "updatedAt": "2026-12-03T06:55:58.382655+09:00"
     },
     "ferry": {
       "status": "active",
       "lastValidAt": "2026-12-03 06:00",
-      "updatedAt": "2026-12-03T06:07:35.926395+09:00"
+      "updatedAt": "2026-12-03T06:55:58.382655+09:00"
     },
     "himenuma": {
       "status": "seasonal_closed",
       "since": "2026-11-09",
       "note": "冬季配信終了のため休止中",
       "lastValidAt": "2026-11-09 10:00",
-      "updatedAt": "2026-12-03T06:07:35.926395+09:00"
+      "updatedAt": "2026-12-03T06:55:58.382655+09:00"
     },
     "kutsugata": {
       "status": "active",
       "lastValidAt": "2026-12-03 06:00",
-      "updatedAt": "2026-12-03T06:07:35.926395+09:00"
+      "updatedAt": "2026-12-03T06:55:58.382655+09:00"
     },
     "otadomari": {
       "status": "active",
       "lastValidAt": "2026-12-03 06:00",
-      "updatedAt": "2026-12-03T06:07:35.926395+09:00"
+      "updatedAt": "2026-12-03T06:55:58.382655+09:00"
     },
     "senposhi": {
       "status": "active",
       "lastValidAt": "2026-12-03 06:00",
-      "updatedAt": "2026-12-03T06:07:35.926395+09:00",
+      "updatedAt": "2026-12-03T06:55:58.382655+09:00",
       "recoveredAt": "2026-12-01T12:07:43.799229+09:00",
       "note": "正常映像の復帰を自動検知し通常稼働へ戻しました (2026-12-01 12:07 JST)"
     }
