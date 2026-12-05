@@ -28,12 +28,14 @@ import {
   Sun,
   Target,
   Sparkles,
+  CalendarDays,
 } from 'lucide-react';
 import { isEntryEnter, type LogEntry } from '../utils/logParser';
 import { getWeatherDescription, type WeatherData } from '../utils/weatherApi';
 import { evaluateDailyCameraVisibility, type ImageAnalysis } from '../hooks/useCameraAnalysis';
 import { buildPeriodFactSheet, isDateMatchingPeriod } from '../utils/aiAnalytics';
 import { MonthlyAIAnalysisModal } from './MonthlyAIAnalysisModal';
+import { CrowdForecastPanel } from './CrowdForecastPanel';
 
 interface StakeholderAnalyticsProps {
   entries: LogEntry[];
@@ -99,7 +101,7 @@ const getSunlightZone = (monthFilter: string) => {
   };
 };
 
-type MainTabType = 'dynamics' | 'risk' | 'weather' | 'strategy';
+type MainTabType = 'dynamics' | 'risk' | 'weather' | 'strategy' | 'forecast';
 
 export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
   entries,
@@ -595,6 +597,13 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
             icon: Target,
             color: '#10b981',
           },
+          {
+            id: 'forecast' as const,
+            label: '⑤ 混雑カレンダー・予測',
+            sub: '翌年混雑目安・天気連動・HP用JSON',
+            icon: CalendarDays,
+            color: '#8b5cf6',
+          },
         ].map(tab => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -637,7 +646,7 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
       {/* ===== 3. 各タブのメインコンテンツ ===== */}
       <div style={{ padding: '1.5rem' }}>
         {/* オフシーズン（カウンター撤去期）選択時の案内バナー */}
-        {factSheet.totalEnter === 0 && factSheet.daysCount > 0 && activeTab !== 'weather' && (
+        {factSheet.totalEnter === 0 && factSheet.daysCount > 0 && activeTab !== 'weather' && activeTab !== 'forecast' && (
           <div
             style={{
               padding: '0.9rem 1.25rem',
@@ -1747,6 +1756,18 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {/* ------------------------------------------------------------------ */}
+        {/* タブ⑤：混雑傾向カレンダー・直前混雑予測 */}
+        {/* ------------------------------------------------------------------ */}
+        {activeTab === 'forecast' && (
+          <CrowdForecastPanel
+            entries={entries}
+            weatherData={weatherData}
+            availableYears={availableYears}
+            onSelectDate={onSelectDate}
+          />
         )}
       </div>
 
