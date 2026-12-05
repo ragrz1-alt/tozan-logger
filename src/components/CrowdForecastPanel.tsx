@@ -287,10 +287,10 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
           }}
         >
           <div>
-            <h4 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+            <h4 style={{ margin: 0, fontSize: '1.04rem', fontWeight: 800, color: 'var(--text-primary)' }}>
               📅 {forecastYear}年シーズン 混雑傾向カレンダー（晴〜薄曇り基準・6/1〜10/15）
             </h4>
-            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+            <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', marginTop: '0.3rem', lineHeight: 1.5 }}>
               200人超スパイク本命：<strong style={{ color: '#991b1b' }}>{spikeDays.length}日</strong> ／ 激混み警戒(Lv4)：
               <strong style={{ color: '#c84b31' }}>{levelSummary[4]}日</strong> ／ 混雑注意(Lv3)：
               <strong style={{ color: '#c2410c' }}>{levelSummary[3]}日</strong> ／ 普通(Lv2)：<strong>{levelSummary[2]}日</strong> ／ 空き(Lv1)：
@@ -298,15 +298,15 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
             </div>
           </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.55rem', alignItems: 'center' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.7rem', alignItems: 'center' }}>
             {([1, 2, 3, 4] as CrowdLevel[]).map(lv => {
               const m = CROWD_LEVEL_META[lv];
               return (
-                <div key={lv} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.76rem', fontWeight: 700 }}>
+                <div key={lv} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.84rem', fontWeight: 700 }}>
                   <span
                     style={{
-                      width: '14px',
-                      height: '14px',
+                      width: '15px',
+                      height: '15px',
                       borderRadius: '4px',
                       backgroundColor: m.bg,
                       border: `1px solid ${m.border}`,
@@ -325,8 +325,8 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(225px, 1fr))',
-            gap: '0.85rem',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(248px, 1fr))',
+            gap: '1rem',
           }}
         >
           {[6, 7, 8, 9, 10].map(mo => {
@@ -353,17 +353,17 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
                     gap: '0.4rem',
                   }}
                 >
-                  <span style={{ fontWeight: 800, fontSize: '0.88rem' }}>{forecastYear}年 {mo}月</span>
-                  <span style={{ fontSize: '0.68rem', color: '#cbd5e1' }}>{MONTH_SUBTITLES[mo]}</span>
+                  <span style={{ fontWeight: 800, fontSize: '0.94rem' }}>{forecastYear}年 {mo}月</span>
+                  <span style={{ fontSize: '0.76rem', color: '#cbd5e1' }}>{MONTH_SUBTITLES[mo]}</span>
                 </div>
-                <div style={{ padding: '0.5rem' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '3px', marginBottom: '4px' }}>
+                <div style={{ padding: '0.6rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '4px', marginBottom: '6px' }}>
                     {DOW_HEADER.map((w, idx) => (
                       <div
                         key={w}
                         style={{
                           textAlign: 'center',
-                          fontSize: '0.7rem',
+                          fontSize: '0.78rem',
                           fontWeight: 800,
                           color: idx >= 5 ? '#c84b31' : idx === 2 || idx === 3 ? '#0f766e' : 'var(--text-secondary)',
                         }}
@@ -372,7 +372,7 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
                       </div>
                     ))}
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '3px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '4px' }}>
                     {Array.from({ length: firstDow }).map((_, idx) => (
                       <div key={`empty-${mo}-${idx}`} />
                     ))}
@@ -387,17 +387,17 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
                           title={`${d.date} (${d.dowLabel})${d.holidayName ? `【${d.holidayName}】` : ''}\n区分: ${d.tierLabel}\n晴天目安: 約${d.expectedDryClimbers}人 (${d.label}${d.isSpikeCandidate ? ' / 200人超本命' : ''})\n${d.note}`}
                           style={{
                             position: 'relative',
-                            height: '28px',
-                            borderRadius: '5px',
+                            height: '34px',
+                            borderRadius: '6px',
                             backgroundColor: meta.bg,
                             color: meta.fg,
                             border: isSel
                               ? '2.5px solid #1d4ed8'
                               : d.holidayName
-                              ? '1.8px solid #dc2626'
+                              ? '2px solid #dc2626'
                               : '1px solid transparent',
                             fontWeight: 800,
-                            fontSize: '0.76rem',
+                            fontSize: '0.86rem',
                             cursor: 'pointer',
                             padding: 0,
                             boxShadow: isSel ? '0 0 0 2px rgba(29,78,216,0.28)' : 'none',
@@ -439,13 +439,13 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
               border: '1px solid rgba(200, 75, 49, 0.28)',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.45rem', flexWrap: 'wrap' }}>
-              <Flame size={15} color="#c84b31" />
-              <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#991b1b' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginBottom: '0.6rem', flexWrap: 'wrap' }}>
+              <Flame size={16} color="#c84b31" />
+              <span style={{ fontSize: '0.88rem', fontWeight: 800, color: '#991b1b' }}>
                 {forecastYear}年 200人超えスパイク本命日（晴天基準・カレンダー並び予測 / クリックで直前シミュレーターへ）
               </span>
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
               {spikeDays.map(d => {
                 const isSel = selectedDate === d.date;
                 return (
@@ -456,13 +456,13 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '0.35rem',
-                      padding: '0.3rem 0.6rem',
-                      borderRadius: '7px',
+                      gap: '0.4rem',
+                      padding: '0.4rem 0.75rem',
+                      borderRadius: '8px',
                       border: isSel ? '2px solid #1d4ed8' : '1px solid rgba(200, 75, 49, 0.35)',
                       backgroundColor: isSel ? 'rgba(29, 78, 216, 0.1)' : 'var(--bg-primary)',
                       color: 'var(--text-primary)',
-                      fontSize: '0.75rem',
+                      fontSize: '0.84rem',
                       fontWeight: 700,
                       cursor: 'pointer',
                     }}
@@ -471,7 +471,7 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
                       {d.month}/{d.day}({d.dowLabel})
                     </span>
                     <span style={{ color: '#c84b31', fontWeight: 900 }}>約{d.expectedDryClimbers}人</span>
-                    <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>[{d.tierLabel}]</span>
+                    <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>[{d.tierLabel}]</span>
                   </button>
                 );
               })}
@@ -688,32 +688,32 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
                 <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 700 }}>山内同時滞留ピーク</div>
                 <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#0f766e', lineHeight: 1.2 }}>
                   約{simResult.estimatedPeakOccupancy}
-                  <span style={{ fontSize: '0.78rem', fontWeight: 700 }}>人</span>
+                  <span style={{ fontSize: '0.88rem', fontWeight: 700 }}>人</span>
                 </div>
-                <div style={{ fontSize: '0.66rem', color: 'var(--text-secondary)' }}>08:00〜11:30頃</div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>08:00〜11:30頃</div>
               </div>
-              <div style={{ padding: '0.65rem', borderRadius: '8px', backgroundColor: 'var(--bg-primary)', border: '1px solid var(--border-color)' }}>
-                <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 700 }}>気象×シフト倍率</div>
-                <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#2563eb', lineHeight: 1.2 }}>
+              <div style={{ padding: '0.85rem', borderRadius: '10px', backgroundColor: 'var(--bg-primary)', border: '1px solid var(--border-color)' }}>
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', fontWeight: 700 }}>気象×シフト倍率</div>
+                <div style={{ fontSize: '1.5rem', fontWeight: 900, color: '#2563eb', lineHeight: 1.2, marginTop: '0.15rem' }}>
                   ×{(simResult.weatherMultiplier * simResult.shiftMultiplier).toFixed(2)}
                 </div>
-                <div style={{ fontSize: '0.66rem', color: 'var(--text-secondary)' }}>晴天基準 {simResult.baseCalendarClimbers}人</div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>晴天基準 {simResult.baseCalendarClimbers}人</div>
               </div>
             </div>
           </div>
 
           <div
             style={{
-              padding: '0.7rem 0.85rem',
-              borderRadius: '8px',
+              padding: '0.85rem 1rem',
+              borderRadius: '10px',
               backgroundColor: simResult.level >= 3 ? 'rgba(200, 75, 49, 0.08)' : 'rgba(16, 185, 129, 0.08)',
               border: `1px solid ${simResult.level >= 3 ? 'rgba(200, 75, 49, 0.3)' : 'rgba(16, 185, 129, 0.3)'}`,
-              fontSize: '0.8rem',
-              lineHeight: 1.5,
+              fontSize: '0.88rem',
+              lineHeight: 1.6,
               color: 'var(--text-primary)',
               display: 'flex',
               alignItems: 'flex-start',
-              gap: '0.45rem',
+              gap: '0.5rem',
             }}
           >
             {simResult.level >= 3 ? (
@@ -829,9 +829,9 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
             </h4>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', fontSize: '0.78rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem', fontSize: '0.86rem' }}>
             <div>
-              <div style={{ fontWeight: 800, color: 'var(--text-primary)', marginBottom: '0.35rem' }}>
+              <div style={{ fontWeight: 800, color: 'var(--text-primary)', marginBottom: '0.5rem' }}>
                 1. カレンダー並び倍率（月・火・金＝1.00基準・連休位置/動的お盆分解）
               </div>
               {(
@@ -849,12 +849,12 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
                   ['お盆 2〜3日目（第1波）', modelParams.tierMult.obon_peak, '#7f1d1d'],
                 ] as const
               ).map(([lbl, mult, col]) => (
-                <div key={lbl} style={{ display: 'grid', gridTemplateColumns: '148px 1fr 48px', alignItems: 'center', gap: '0.4rem', marginBottom: '0.22rem' }}>
-                  <span style={{ color: 'var(--text-secondary)', fontWeight: 700, fontSize: '0.73rem' }}>{lbl}</span>
-                  <div style={{ height: '9px', backgroundColor: 'var(--bg-primary)', borderRadius: '4px', overflow: 'hidden' }}>
-                    <div style={{ width: `${Math.min(100, (mult / 3.2) * 100)}%`, height: '100%', backgroundColor: col, borderRadius: '4px' }} />
+                <div key={lbl} style={{ display: 'grid', gridTemplateColumns: '176px 1fr 54px', alignItems: 'center', gap: '0.55rem', marginBottom: '0.32rem' }}>
+                  <span style={{ color: 'var(--text-secondary)', fontWeight: 700, fontSize: '0.82rem' }}>{lbl}</span>
+                  <div style={{ height: '10px', backgroundColor: 'var(--bg-primary)', borderRadius: '5px', overflow: 'hidden' }}>
+                    <div style={{ width: `${Math.min(100, (mult / 3.2) * 100)}%`, height: '100%', backgroundColor: col, borderRadius: '5px' }} />
                   </div>
-                  <strong style={{ color: col, textAlign: 'right', fontSize: '0.75rem' }}>×{mult.toFixed(2)}</strong>
+                  <strong style={{ color: col, textAlign: 'right', fontSize: '0.84rem' }}>×{mult.toFixed(2)}</strong>
                 </div>
               ))}
             </div>
@@ -872,27 +872,27 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
                   ['大雨 (30mm以上)', modelParams.rainMult.storm, '#c84b31'],
                 ] as const
               ).map(([lbl, mult, col]) => (
-                <div key={lbl} style={{ display: 'grid', gridTemplateColumns: '126px 1fr 48px', alignItems: 'center', gap: '0.4rem', marginBottom: '0.25rem' }}>
-                  <span style={{ color: 'var(--text-secondary)', fontWeight: 700 }}>{lbl}</span>
-                  <div style={{ height: '10px', backgroundColor: 'var(--bg-primary)', borderRadius: '4px', overflow: 'hidden' }}>
-                    <div style={{ width: `${Math.min(100, mult * 100)}%`, height: '100%', backgroundColor: col, borderRadius: '4px' }} />
+                <div key={lbl} style={{ display: 'grid', gridTemplateColumns: '176px 1fr 54px', alignItems: 'center', gap: '0.55rem', marginBottom: '0.3rem' }}>
+                  <span style={{ color: 'var(--text-secondary)', fontWeight: 700, fontSize: '0.82rem' }}>{lbl}</span>
+                  <div style={{ height: '10px', backgroundColor: 'var(--bg-primary)', borderRadius: '5px', overflow: 'hidden' }}>
+                    <div style={{ width: `${Math.min(100, mult * 100)}%`, height: '100%', backgroundColor: col, borderRadius: '5px' }} />
                   </div>
-                  <strong style={{ color: col, textAlign: 'right' }}>×{mult.toFixed(2)}</strong>
+                  <strong style={{ color: col, textAlign: 'right', fontSize: '0.84rem' }}>×{mult.toFixed(2)}</strong>
                 </div>
               ))}
-              <div style={{ marginTop: '0.35rem', fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+              <div style={{ marginTop: '0.45rem', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
                 風速：穏やか(&lt;6m/s) <strong>×{modelParams.windMult.calm.toFixed(2)}</strong> ／ 普通 <strong>×1.00</strong> ／ 強風(9m/s+) <strong>×{modelParams.windMult.strong.toFixed(2)}</strong>
               </div>
             </div>
 
             <div
               style={{
-                padding: '0.65rem 0.75rem',
-                borderRadius: '8px',
+                padding: '0.85rem 1rem',
+                borderRadius: '10px',
                 backgroundColor: 'rgba(245, 158, 11, 0.1)',
                 border: '1px solid rgba(245, 158, 11, 0.35)',
-                fontSize: '0.75rem',
-                lineHeight: 1.5,
+                fontSize: '0.84rem',
+                lineHeight: 1.65,
                 color: 'var(--text-primary)',
               }}
             >

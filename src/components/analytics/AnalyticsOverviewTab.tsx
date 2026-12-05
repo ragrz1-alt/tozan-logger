@@ -105,15 +105,15 @@ export const AnalyticsOverviewTab: React.FC<AnalyticsOverviewTabProps> = ({
   const visibleTopDays = showAllTopDays ? topDays : topDays.slice(0, 5);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.45rem' }}>
       <InsightStrip title="今期サマリー（自動抽出）" items={insights} tone="primary" />
 
-      {/* 4連KPI（モノトーン＋左端アクセントライン＋前年比YoY） */}
+      {/* 4連KPI（ゆったり幅＋1行1情報の見やすさ） */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-          gap: '0.85rem',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+          gap: '1rem',
         }}
       >
         <KpiCard
@@ -124,48 +124,45 @@ export const AnalyticsOverviewTab: React.FC<AnalyticsOverviewTabProps> = ({
           yoy={yoyTotal}
           sub={
             <>
-              稼働 <strong>{factSheet.activeDaysCount}日</strong>（観測全{factSheet.daysCount}日） ／ 鴛泊シェア{' '}
-              <strong>{oshidomariShare}%</strong>
+              稼働 <strong>{factSheet.activeDaysCount}日</strong> ／ 鴛泊シェア <strong>{oshidomariShare}%</strong>
             </>
           }
         />
 
         <KpiCard
-          label="1稼働日平均（休日 / 平日）"
+          label="1稼働日あたり平均"
           value={factSheet.avgEnter}
-          unit="人/日"
+          unit="人"
           tone="primary"
           yoy={yoyAvg}
           sub={
             <>
-              休日・お盆 <strong>{factSheet.holidayAvgEnter}人</strong> ／ 平日{' '}
-              <strong>{factSheet.weekdayAvgEnter}人</strong>
+              休日 <strong>{factSheet.holidayAvgEnter}人</strong> ／ 平日 <strong>{factSheet.weekdayAvgEnter}人</strong>
             </>
           }
         />
 
         <KpiCard
-          label="200人超スパイク / 集中率"
+          label="200人超スパイク日数"
           value={factSheet.spikeDaysCount}
           unit="日"
           tone={factSheet.spikeDaysCount >= 5 ? 'danger' : factSheet.spikeDaysCount > 0 ? 'warn' : 'neutral'}
           yoy={yoySpike}
           sub={
             <>
-              180人超: <strong>{factSheet.crowdedDaysCount}日</strong> ／ 上位5日集中率{' '}
+              180人超 <strong>{factSheet.crowdedDaysCount}日</strong> ／ 上位5日集中率{' '}
               <strong>{factSheet.top5ConcentrationRatio}%</strong>
             </>
           }
         />
 
         <KpiCard
-          label="平均山中滞在 / 滞留ピーク"
+          label="平均山中滞在時間"
           value={factSheet.avgDurationMinutes > 0 ? factSheet.avgDurationStr : '--'}
           tone="positive"
           sub={
             <>
-              入山 <strong>{factSheet.avgEnterTimeStr}</strong> → 下山 <strong>{factSheet.avgExitTimeStr}</strong> ／
-              滞留ピーク <strong>{factSheet.peakOccupancyHour}</strong>
+              {factSheet.avgEnterTimeStr} → {factSheet.avgExitTimeStr}（滞留ピーク <strong>{factSheet.peakOccupancyHour}</strong>）
             </>
           }
         />
@@ -189,17 +186,17 @@ export const AnalyticsOverviewTab: React.FC<AnalyticsOverviewTabProps> = ({
           </div>
         }
       >
-        <div style={{ height: '290px', width: '100%' }}>
+        <div style={{ height: '310px', width: '100%' }}>
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={factSheet.hourlyFlow} margin={{ top: 22, right: 16, left: -8, bottom: 4 }}>
+            <ComposedChart data={factSheet.hourlyFlow} margin={{ top: 24, right: 16, left: -4, bottom: 4 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" vertical={false} />
-              <XAxis dataKey="hourLabel" stroke="var(--text-secondary)" tick={{ fontSize: 11, fontWeight: 600 }} />
-              <YAxis yAxisId="left" stroke="var(--text-secondary)" tick={{ fontSize: 11 }} unit="人" />
+              <XAxis dataKey="hourLabel" stroke="var(--text-secondary)" tick={{ fontSize: 12, fontWeight: 600 }} />
+              <YAxis yAxisId="left" stroke="var(--text-secondary)" tick={{ fontSize: 12 }} unit="人" />
               <YAxis
                 yAxisId="right"
                 orientation="right"
                 stroke="#0f766e"
-                tick={{ fontSize: 11 }}
+                tick={{ fontSize: 12 }}
                 unit="人"
               />
               <Tooltip
@@ -207,10 +204,10 @@ export const AnalyticsOverviewTab: React.FC<AnalyticsOverviewTabProps> = ({
                   backgroundColor: 'var(--bg-secondary)',
                   border: '1px solid var(--border-color)',
                   borderRadius: '8px',
-                  fontSize: '0.8rem',
+                  fontSize: '0.88rem',
                 }}
               />
-              <Legend wrapperStyle={{ fontSize: '0.78rem' }} />
+              <Legend wrapperStyle={{ fontSize: '0.86rem', paddingTop: '6px' }} />
               <ReferenceArea yAxisId="left" x1="00:00" x2={sunZone.sunriseX} fill="rgba(100, 116, 139, 0.1)" strokeOpacity={0} />
               <ReferenceArea yAxisId="left" x1={sunZone.sunsetX} x2="23:00" fill="rgba(220, 38, 38, 0.08)" strokeOpacity={0} />
               <ReferenceLine
@@ -254,7 +251,7 @@ export const AnalyticsOverviewTab: React.FC<AnalyticsOverviewTabProps> = ({
         subtitle="行をクリックすると当日の24時間詳細へ移動します"
         rightSlot={
           factSheet.oshidomariEnter > 0 || factSheet.kutsugataEnter > 0 ? (
-            <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
+            <span style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
               鴛泊 {factSheet.oshidomariEnter.toLocaleString()}人 ／ 沓形 {factSheet.kutsugataEnter.toLocaleString()}人
             </span>
           ) : null

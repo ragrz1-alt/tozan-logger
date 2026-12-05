@@ -7,25 +7,25 @@ const TONE_MAP: Record<SemanticTone, { accent: string; softBg: string; fg: strin
     accent: '#2563eb',
     softBg: 'rgba(37, 99, 235, 0.08)',
     fg: '#1d4ed8',
-    border: 'rgba(37, 99, 235, 0.25)',
+    border: 'rgba(37, 99, 235, 0.24)',
   },
   danger: {
     accent: '#dc2626',
     softBg: 'rgba(220, 38, 38, 0.08)',
     fg: '#b91c1c',
-    border: 'rgba(220, 38, 38, 0.26)',
+    border: 'rgba(220, 38, 38, 0.24)',
   },
   warn: {
     accent: '#d97706',
     softBg: 'rgba(217, 119, 6, 0.09)',
     fg: '#b45309',
-    border: 'rgba(217, 119, 6, 0.28)',
+    border: 'rgba(217, 119, 6, 0.26)',
   },
   positive: {
     accent: '#059669',
     softBg: 'rgba(5, 150, 105, 0.08)',
     fg: '#047857',
-    border: 'rgba(5, 150, 105, 0.26)',
+    border: 'rgba(5, 150, 105, 0.24)',
   },
   neutral: {
     accent: '#64748b',
@@ -47,11 +47,12 @@ export const MetricPill: React.FC<{
       style={{
         display: 'inline-flex',
         alignItems: 'center',
-        gap: '0.25rem',
-        padding: '0.16rem 0.5rem',
+        gap: '0.28rem',
+        padding: '0.22rem 0.6rem',
         borderRadius: '6px',
-        fontSize: '0.74rem',
+        fontSize: '0.78rem',
         fontWeight: 700,
+        lineHeight: 1.35,
         backgroundColor: t.softBg,
         color: t.fg,
         whiteSpace: 'nowrap',
@@ -87,38 +88,59 @@ export const KpiCard: React.FC<{
       style={{
         backgroundColor: 'var(--bg-primary)',
         border: '1px solid var(--border-color)',
-        borderLeft: `3.5px solid ${t.accent}`,
-        borderRadius: '10px',
-        padding: '0.85rem 1rem',
+        borderLeft: `4px solid ${t.accent}`,
+        borderRadius: '12px',
+        padding: '1.1rem 1.25rem',
+        minHeight: '116px',
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
-        gap: '0.3rem',
+        gap: '0.45rem',
+        fontVariantNumeric: 'tabular-nums',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
-        <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--text-secondary)' }}>{label}</span>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.5rem',
+          minHeight: '24px',
+        }}
+      >
+        <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-secondary)' }}>{label}</span>
         {yoy && (
           <MetricPill
             tone={yoyTone}
             title={`前年同期: ${yoy.prevValue.toLocaleString()}${yoy.unit || ''} (${yoy.diff >= 0 ? '+' : ''}${yoy.diff.toLocaleString()}${yoy.unit || ''})`}
           >
-            {yoy.diff >= 0 ? <TrendingUp size={11} /> : <TrendingDown size={11} />}
+            {yoy.diff >= 0 ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
             <span>
-              前年比 {yoy.pct !== null ? `${yoy.pct >= 0 ? '+' : ''}${yoy.pct}%` : `${yoy.diff >= 0 ? '+' : ''}${yoy.diff}`}
+              {yoy.pct !== null ? `${yoy.pct >= 0 ? '+' : ''}${yoy.pct}%` : `${yoy.diff >= 0 ? '+' : ''}${yoy.diff}`}
             </span>
           </MetricPill>
         )}
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.25rem', lineHeight: 1.15 }}>
-        <span style={{ fontSize: '1.55rem', fontWeight: 900, color: tone === 'danger' ? t.fg : 'var(--text-primary)' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.32rem', lineHeight: 1.15 }}>
+        <span
+          style={{
+            fontSize: '1.85rem',
+            fontWeight: 900,
+            letterSpacing: '-0.02em',
+            color: tone === 'danger' ? t.fg : 'var(--text-primary)',
+          }}
+        >
           {value}
         </span>
-        {unit && <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>{unit}</span>}
+        {unit && <span style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--text-secondary)' }}>{unit}</span>}
       </div>
 
-      {sub && <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>{sub}</div>}
+      {sub && (
+        <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+          {sub}
+        </div>
+      )}
     </div>
   );
 };
@@ -133,20 +155,28 @@ export const InsightStrip: React.FC<{
   return (
     <div
       style={{
-        padding: '0.75rem 1rem',
-        borderRadius: '10px',
+        padding: '0.95rem 1.2rem',
+        borderRadius: '12px',
         backgroundColor: t.softBg,
         border: `1px solid ${t.border}`,
-        marginBottom: '1rem',
         display: 'flex',
         flexDirection: 'column',
-        gap: '0.3rem',
+        gap: '0.45rem',
       }}
     >
-      <div style={{ fontSize: '0.74rem', fontWeight: 800, color: t.fg, letterSpacing: '0.02em' }}>{title}</div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.22rem', fontSize: '0.82rem', color: 'var(--text-primary)', lineHeight: 1.45 }}>
+      <div style={{ fontSize: '0.82rem', fontWeight: 800, color: t.fg, letterSpacing: '0.02em' }}>{title}</div>
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.35rem',
+          fontSize: '0.9rem',
+          color: 'var(--text-primary)',
+          lineHeight: 1.65,
+        }}
+      >
         {items.map((item, idx) => (
-          <div key={idx} style={{ display: 'flex', gap: '0.4rem', alignItems: 'baseline' }}>
+          <div key={idx} style={{ display: 'flex', gap: '0.5rem', alignItems: 'baseline' }}>
             <span style={{ color: t.accent, fontWeight: 900 }}>•</span>
             <span>{item}</span>
           </div>
@@ -178,25 +208,37 @@ export const SectionCard: React.FC<{
     >
       <div
         style={{
-          padding: '0.85rem 1.1rem',
+          padding: '1rem 1.3rem',
           borderBottom: '1px solid var(--border-color)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           flexWrap: 'wrap',
-          gap: '0.5rem',
+          gap: '0.75rem',
         }}
       >
         <div>
-          <div style={{ fontSize: '0.94rem', fontWeight: 800, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          <div
+            style={{
+              fontSize: '1.02rem',
+              fontWeight: 800,
+              color: 'var(--text-primary)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.48rem',
+              lineHeight: 1.35,
+            }}
+          >
             {title}
           </div>
           {subtitle && (
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.15rem' }}>{subtitle}</div>
+            <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: '0.28rem', lineHeight: 1.5 }}>
+              {subtitle}
+            </div>
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
           {rightSlot}
           {helpContent && (
             <button
@@ -205,18 +247,18 @@ export const SectionCard: React.FC<{
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '0.25rem',
-                padding: '0.25rem 0.55rem',
-                borderRadius: '6px',
+                gap: '0.3rem',
+                padding: '0.35rem 0.7rem',
+                borderRadius: '8px',
                 border: '1px solid var(--border-color)',
                 backgroundColor: showHelp ? 'rgba(37, 99, 235, 0.08)' : 'var(--bg-secondary)',
                 color: showHelp ? '#1d4ed8' : 'var(--text-secondary)',
-                fontSize: '0.72rem',
+                fontSize: '0.8rem',
                 fontWeight: 700,
                 cursor: 'pointer',
               }}
             >
-              <Info size={13} />
+              <Info size={14} />
               <span>{helpLabel}</span>
             </button>
           )}
@@ -226,11 +268,11 @@ export const SectionCard: React.FC<{
       {showHelp && helpContent && (
         <div
           style={{
-            padding: '0.75rem 1.1rem',
+            padding: '0.9rem 1.3rem',
             backgroundColor: 'var(--bg-secondary)',
             borderBottom: '1px solid var(--border-color)',
-            fontSize: '0.76rem',
-            lineHeight: 1.55,
+            fontSize: '0.84rem',
+            lineHeight: 1.65,
             color: 'var(--text-secondary)',
           }}
         >
@@ -238,7 +280,7 @@ export const SectionCard: React.FC<{
         </div>
       )}
 
-      <div style={noPaddingBody ? undefined : { padding: '1rem 1.1rem' }}>{children}</div>
+      <div style={noPaddingBody ? undefined : { padding: '1.25rem 1.3rem' }}>{children}</div>
     </div>
   );
 };
@@ -253,7 +295,7 @@ export const ExpandToggleBar: React.FC<{
   return (
     <div
       style={{
-        padding: '0.55rem 1rem',
+        padding: '0.7rem 1rem',
         borderTop: '1px solid var(--border-color)',
         backgroundColor: 'var(--bg-secondary)',
         textAlign: 'center',
@@ -265,17 +307,17 @@ export const ExpandToggleBar: React.FC<{
         style={{
           display: 'inline-flex',
           alignItems: 'center',
-          gap: '0.3rem',
+          gap: '0.35rem',
           border: 'none',
           background: 'transparent',
           color: '#2563eb',
-          fontSize: '0.78rem',
+          fontSize: '0.86rem',
           fontWeight: 700,
           cursor: 'pointer',
-          padding: '0.15rem 0.5rem',
+          padding: '0.2rem 0.75rem',
         }}
       >
-        {expanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+        {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
         <span>{expanded ? `上位${previewCount}件のみ表示` : `全${totalCount}件を表示`}</span>
       </button>
     </div>

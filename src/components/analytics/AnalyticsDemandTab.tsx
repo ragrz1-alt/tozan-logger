@@ -129,7 +129,7 @@ export const AnalyticsDemandTab: React.FC<AnalyticsDemandTabProps> = ({
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.45rem' }}>
       {/* サブ切替バー（未来の混雑カレンダー vs 実績の誘客チャンス） */}
       <div
         style={{
@@ -144,10 +144,10 @@ export const AnalyticsDemandTab: React.FC<AnalyticsDemandTabProps> = ({
           style={{
             display: 'inline-flex',
             backgroundColor: 'var(--bg-primary)',
-            padding: '0.22rem',
+            padding: '4px',
             borderRadius: '10px',
             border: '1px solid var(--border-color)',
-            gap: '0.2rem',
+            gap: '4px',
           }}
         >
           {[
@@ -164,29 +164,23 @@ export const AnalyticsDemandTab: React.FC<AnalyticsDemandTabProps> = ({
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '0.35rem',
-                  padding: '0.42rem 0.85rem',
+                  gap: '0.4rem',
+                  padding: '0.52rem 1rem',
                   borderRadius: '8px',
                   border: 'none',
                   cursor: 'pointer',
-                  fontSize: '0.8rem',
+                  fontSize: '0.88rem',
                   fontWeight: 800,
                   backgroundColor: active ? '#2563eb' : 'transparent',
                   color: active ? '#ffffff' : 'var(--text-secondary)',
                 }}
               >
-                <Icon size={15} />
+                <Icon size={16} />
                 <span>{tab.label}</span>
               </button>
             );
           })}
         </div>
-
-        <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-          {mode === 'forecast'
-            ? '※ 全期間の鴛泊ログ×気象から自動学習（上部の過去期間フィルターとは独立して動作）'
-            : '※ 選択中期間の実績を「季節×カレンダー並びモデル期待値」と比較して穴場日を抽出'}
-        </span>
       </div>
 
       {/* [A] 翌年混雑カレンダー＆直前シミュレーター */}
@@ -208,8 +202,8 @@ export const AnalyticsDemandTab: React.FC<AnalyticsDemandTabProps> = ({
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-              gap: '0.85rem',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+              gap: '1rem',
             }}
           >
             <KpiCard
@@ -218,44 +212,42 @@ export const AnalyticsDemandTab: React.FC<AnalyticsDemandTabProps> = ({
               unit="日"
               tone="positive"
               yoy={yoyGoodDays}
-              sub="晴れ・降水2mm以下・風12.5m/s以下・山頂ガスなし"
+              sub="晴れ・雨2mm以下・風12.5m/s以下"
             />
 
             <KpiCard
-              label="真のチャンス喪失日 (6/20〜9/30)"
+              label="真のチャンス喪失日"
               value={factSheet.opportunityLossDays.length}
               unit="日"
               tone="primary"
               sub={
                 <>
-                  うち山頂快晴の特A級絶景日：
+                  うち山頂快晴の特A級絶景：
                   <strong style={{ color: '#047857' }}>{factSheet.superPrimeOpportunityCount}日</strong>
                 </>
               }
             />
 
             <KpiCard
-              label="夏山コア最重点ターゲット旬"
+              label="夏山コア最重点旬"
               value={factSheet.bestPromoWeek || '該当なし'}
               tone="positive"
               sub={
                 factSheet.bestAutumnPromoWeek && factSheet.bestAutumnPromoWeek !== factSheet.bestPromoWeek
-                  ? `9月秋山（早出条件付き）：${factSheet.bestAutumnPromoWeek}`
-                  : '6月下旬〜8月下旬で好天率が高く余裕がある旬'
+                  ? `9月秋山（早出条件付）：${factSheet.bestAutumnPromoWeek}`
+                  : '好天率が高く余裕がある狙い目旬'
               }
             />
 
             <KpiCard
-              label="機会損失の主因内訳"
+              label="前日荒天ラグ（喪失主因）"
               value={factSheet.opportunityLossDays.filter(o => o.causeBadge.includes('荒天')).length}
-              unit="日 (前日荒天ラグ)"
+              unit="日"
               tone="warn"
               sub={
                 <>
-                  9月秋山条件付：
-                  <strong>{factSheet.opportunityLossDays.filter(o => o.causeBadge.includes('秋山')).length}日</strong> ／
-                  純粋オフピーク：
-                  <strong>{factSheet.opportunityLossDays.filter(o => o.causeBadge.includes('オフピーク')).length}日</strong>
+                  秋山条件付 <strong>{factSheet.opportunityLossDays.filter(o => o.causeBadge.includes('秋山')).length}日</strong> ／
+                  オフピーク <strong>{factSheet.opportunityLossDays.filter(o => o.causeBadge.includes('オフピーク')).length}日</strong>
                 </>
               }
             />
@@ -288,9 +280,9 @@ export const AnalyticsDemandTab: React.FC<AnalyticsDemandTabProps> = ({
             }
           >
             {scatterPoints.length > 0 ? (
-              <div style={{ height: '280px', width: '100%' }}>
+              <div style={{ height: '310px', width: '100%' }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <ScatterChart margin={{ top: 18, right: 26, left: 0, bottom: 12 }}>
+                  <ScatterChart margin={{ top: 22, right: 28, left: 0, bottom: 16 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" />
                     <XAxis
                       type="number"
@@ -299,8 +291,8 @@ export const AnalyticsDemandTab: React.FC<AnalyticsDemandTabProps> = ({
                       unit="%"
                       domain={[0, 100]}
                       stroke="var(--text-secondary)"
-                      tick={{ fontSize: 11 }}
-                      label={{ value: '好天率 (%) ➔ 高いほど狙い目', position: 'insideBottom', offset: -6, fontSize: 11, fill: 'var(--text-secondary)' }}
+                      tick={{ fontSize: 12 }}
+                      label={{ value: '好天率 (%) ➔ 高いほど狙い目', position: 'insideBottom', offset: -8, fontSize: 12, fill: 'var(--text-secondary)' }}
                     />
                     <YAxis
                       type="number"
@@ -308,7 +300,7 @@ export const AnalyticsDemandTab: React.FC<AnalyticsDemandTabProps> = ({
                       name="好天日平均"
                       unit="人"
                       stroke="var(--text-secondary)"
-                      tick={{ fontSize: 11 }}
+                      tick={{ fontSize: 12 }}
                     />
                     <ZAxis type="number" dataKey="totalEnter" range={[80, 320]} />
                     <ReferenceArea
@@ -364,7 +356,7 @@ export const AnalyticsDemandTab: React.FC<AnalyticsDemandTabProps> = ({
                           }
                         />
                       ))}
-                      <LabelList dataKey="weekLabel" position="top" style={{ fontSize: 10, fontWeight: 700, fill: 'var(--text-primary)' }} />
+                      <LabelList dataKey="weekLabel" position="top" style={{ fontSize: 11.5, fontWeight: 700, fill: 'var(--text-primary)' }} />
                     </Scatter>
                   </ScatterChart>
                 </ResponsiveContainer>
@@ -388,8 +380,8 @@ export const AnalyticsDemandTab: React.FC<AnalyticsDemandTabProps> = ({
                   backgroundColor: 'var(--bg-secondary)',
                   color: 'var(--text-primary)',
                   borderRadius: '7px',
-                  padding: '0.3rem 0.65rem',
-                  fontSize: '0.76rem',
+                  padding: '0.45rem 0.85rem',
+                  fontSize: '0.84rem',
                   fontWeight: 700,
                   cursor: 'pointer',
                 }}
@@ -471,8 +463,8 @@ export const AnalyticsDemandTab: React.FC<AnalyticsDemandTabProps> = ({
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '0.35rem',
-                  fontSize: '0.76rem',
+                  gap: '0.45rem',
+                  fontSize: '0.84rem',
                   fontWeight: 700,
                   cursor: 'pointer',
                   color: 'var(--text-primary)',

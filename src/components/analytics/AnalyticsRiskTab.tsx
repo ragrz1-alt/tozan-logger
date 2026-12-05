@@ -78,37 +78,45 @@ export const AnalyticsRiskTab: React.FC<AnalyticsRiskTabProps> = ({
       : factSheet.topMidnightDays.length;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.45rem' }}>
       <InsightStrip title="安全・リスク診断サマリー" items={insights} tone="danger" />
 
       {/* 4連リスクKPI */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-          gap: '0.85rem',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+          gap: '1rem',
         }}
       >
         <KpiCard
           label="遅発入山 (10:30〜14:00)"
           value={factSheet.lateEnterTotal}
-          unit={`人 (${factSheet.lateEnterRatio}%)`}
+          unit="人"
           tone="primary"
           yoy={yoyLateEnter}
-          sub="フェリー午前便到着後・天候回復待ち組"
+          sub={
+            <>
+              全入山の <strong>{factSheet.lateEnterRatio}%</strong>（午前船着・回復待ち組）
+            </>
+          }
         />
 
         <KpiCard
           label="遅延下山 (17:00以降)"
           value={factSheet.lateExitTotal}
-          unit={`人 (${factSheet.lateExitRatio}%)`}
+          unit="人"
           tone="warn"
           yoy={yoyLateExit}
-          sub="薄暮〜夕方以降にずれ込んだ下山者"
+          sub={
+            <>
+              全下山の <strong>{factSheet.lateExitRatio}%</strong>（薄暮〜夕方以降）
+            </>
+          }
         />
 
         <KpiCard
-          label="うち日没後 暗闇下山"
+          label="日没後の暗闇下山"
           value={factSheet.afterSunsetExitTotal}
           unit="人"
           tone="danger"
@@ -117,12 +125,16 @@ export const AnalyticsRiskTab: React.FC<AnalyticsRiskTabProps> = ({
         />
 
         <KpiCard
-          label="荒天ハザード日 / 入山計"
+          label="荒天ハザード日"
           value={factSheet.hazardDaysCount}
-          unit={`日 (${factSheet.hazardDaysEnterTotal}人)`}
+          unit="日"
           tone="danger"
           yoy={yoyHazardEnter}
-          sub="降水25mm+ または 最大風速15m/s+ 統一基準"
+          sub={
+            <>
+              該当日の入山計 <strong>{factSheet.hazardDaysEnterTotal}人</strong>（雨25mm+ / 風15m/s+）
+            </>
+          }
         />
       </div>
 
@@ -144,21 +156,21 @@ export const AnalyticsRiskTab: React.FC<AnalyticsRiskTabProps> = ({
           </div>
         }
       >
-        <div style={{ height: '250px', width: '100%' }}>
+        <div style={{ height: '275px', width: '100%' }}>
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={factSheet.weeklyStats} margin={{ top: 10, right: 16, left: -8, bottom: 16 }}>
+            <BarChart data={factSheet.weeklyStats} margin={{ top: 10, right: 16, left: -4, bottom: 20 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" vertical={false} />
-              <XAxis dataKey="weekLabel" stroke="var(--text-secondary)" tick={{ fontSize: 11, fontWeight: 600 }} interval={0} angle={-15} textAnchor="end" height={42} />
-              <YAxis stroke="var(--text-secondary)" unit="人" tick={{ fontSize: 11 }} />
+              <XAxis dataKey="weekLabel" stroke="var(--text-secondary)" tick={{ fontSize: 12, fontWeight: 600 }} interval={0} angle={-15} textAnchor="end" height={46} />
+              <YAxis stroke="var(--text-secondary)" unit="人" tick={{ fontSize: 12 }} />
               <Tooltip
                 contentStyle={{
                   backgroundColor: 'var(--bg-secondary)',
                   border: '1px solid var(--border-color)',
                   borderRadius: '8px',
-                  fontSize: '0.8rem',
+                  fontSize: '0.88rem',
                 }}
               />
-              <Legend wrapperStyle={{ fontSize: '0.78rem' }} />
+              <Legend wrapperStyle={{ fontSize: '0.86rem', paddingTop: '6px' }} />
               <Bar dataKey="lateEnterCount" fill="#2563eb" name="遅発入山 (10:30〜14:00)" radius={[3, 3, 0, 0]} />
               <Bar dataKey="lateExitCount" fill="#f59e0b" name="遅延下山 (17:00以降)" radius={[3, 3, 0, 0]} />
               <Bar dataKey="afterSunsetExitCount" fill="#dc2626" name="うち日没後暗闇下山" radius={[3, 3, 0, 0]} />
@@ -299,11 +311,11 @@ export const AnalyticsRiskTab: React.FC<AnalyticsRiskTabProps> = ({
                     setShowAllSub(false);
                   }}
                   style={{
-                    padding: '0.26rem 0.6rem',
+                    padding: '0.38rem 0.8rem',
                     borderRadius: '6px',
                     border: 'none',
                     cursor: 'pointer',
-                    fontSize: '0.74rem',
+                    fontSize: '0.84rem',
                     fontWeight: 700,
                     backgroundColor: active ? 'var(--bg-primary)' : 'transparent',
                     color: active ? 'var(--text-primary)' : 'var(--text-secondary)',

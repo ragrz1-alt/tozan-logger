@@ -75,23 +75,26 @@ export const AnalyticsWeatherTab: React.FC<AnalyticsWeatherTabProps> = ({
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.45rem' }}>
       <InsightStrip title="気象・山頂視界サマリー" items={insights} tone="primary" />
 
       {/* 4連KPI */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-          gap: '0.85rem',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+          gap: '1rem',
         }}
       >
         <KpiCard
-          label="島の晴天率 / 日数"
+          label="島の晴天率"
           value={`${factSheet.baseSunnyRate}%`}
-          unit={`(${factSheet.baseSunnyDays}/${factSheet.daysCount}日)`}
           tone="positive"
-          sub="アメダス実測×多方向カメラ統合判定"
+          sub={
+            <>
+              晴天 <strong>{factSheet.baseSunnyDays}日</strong> ／ 全{factSheet.daysCount}日（アメダス×カメラ統合）
+            </>
+          }
         />
 
         <KpiCard
@@ -103,7 +106,7 @@ export const AnalyticsWeatherTab: React.FC<AnalyticsWeatherTabProps> = ({
         />
 
         <KpiCard
-          label="午前 vs 午後 山頂快晴率"
+          label="午前 → 午後 山頂快晴率"
           value={`${factSheet.morningSummitClearRate}%`}
           unit={`→ ${factSheet.afternoonSummitClearRate}%`}
           tone={factSheet.morningSummitClearRate >= factSheet.afternoonSummitClearRate ? 'positive' : 'neutral'}
@@ -111,7 +114,7 @@ export const AnalyticsWeatherTab: React.FC<AnalyticsWeatherTabProps> = ({
         />
 
         <KpiCard
-          label="麓晴れ×山頂ガス / 午後急変"
+          label="麓晴れ×山頂ガス日数"
           value={factSheet.sunnyBaseButFoggySummitDays}
           unit="日"
           tone={factSheet.sunnyBaseButFoggySummitDays > 0 ? 'warn' : 'neutral'}
@@ -136,22 +139,22 @@ export const AnalyticsWeatherTab: React.FC<AnalyticsWeatherTabProps> = ({
         }
       >
         {factSheet.camAnalyzedDays > 0 ? (
-          <div style={{ height: '260px', width: '100%' }}>
+          <div style={{ height: '285px', width: '100%' }}>
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={factSheet.hourlyCameraGoldenTime} margin={{ top: 10, right: 20, left: -8, bottom: 4 }}>
+              <LineChart data={factSheet.hourlyCameraGoldenTime} margin={{ top: 10, right: 20, left: -4, bottom: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" vertical={false} />
-                <XAxis dataKey="hourSlot" stroke="var(--text-secondary)" tick={{ fontSize: 11, fontWeight: 700 }} />
-                <YAxis stroke="var(--text-secondary)" unit="%" domain={[0, 100]} tick={{ fontSize: 11 }} />
+                <XAxis dataKey="hourSlot" stroke="var(--text-secondary)" tick={{ fontSize: 12, fontWeight: 700 }} />
+                <YAxis stroke="var(--text-secondary)" unit="%" domain={[0, 100]} tick={{ fontSize: 12 }} />
                 <Tooltip
                   contentStyle={{
                     backgroundColor: 'var(--bg-secondary)',
                     border: '1px solid var(--border-color)',
                     borderRadius: '8px',
-                    fontSize: '0.8rem',
+                    fontSize: '0.88rem',
                   }}
                   formatter={(val: unknown, name: unknown) => [`${val}%`, String(name)]}
                 />
-                <Legend wrapperStyle={{ fontSize: '0.78rem' }} />
+                <Legend wrapperStyle={{ fontSize: '0.86rem', paddingTop: '6px' }} />
                 <Line
                   type="monotone"
                   dataKey="summitClearRate"
@@ -268,28 +271,28 @@ export const AnalyticsWeatherTab: React.FC<AnalyticsWeatherTabProps> = ({
 
             {/* 地点別通期コンパクトバー */}
             <div>
-              <div style={{ fontSize: '0.76rem', fontWeight: 800, color: 'var(--text-secondary)', marginBottom: '0.45rem' }}>
+              <div style={{ fontSize: '0.84rem', fontWeight: 800, color: 'var(--text-secondary)', marginBottom: '0.6rem' }}>
                 各地点カメラ 通期山頂快晴率 ＆ 平均視界上限高度
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.55rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '0.75rem' }}>
                 {factSheet.cameraDirectionTotals.map(cd => (
                   <div
                     key={cd.camId}
                     style={{
-                      padding: '0.6rem 0.75rem',
-                      borderRadius: '8px',
+                      padding: '0.8rem 0.95rem',
+                      borderRadius: '10px',
                       backgroundColor: 'var(--bg-secondary)',
                       border: '1px solid var(--border-color)',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: '0.28rem',
+                      gap: '0.4rem',
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: '0.78rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: '0.88rem' }}>
                       <strong style={{ color: 'var(--text-primary)' }}>{cd.camLabel}</strong>
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>{cd.sampleCount}枚</span>
+                      <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>{cd.sampleCount}枚</span>
                     </div>
-                    <div style={{ height: '7px', backgroundColor: 'var(--bg-primary)', borderRadius: '4px', overflow: 'hidden' }}>
+                    <div style={{ height: '8px', backgroundColor: 'var(--bg-primary)', borderRadius: '4px', overflow: 'hidden' }}>
                       <div
                         style={{
                           width: `${Math.min(100, cd.summitClearRate)}%`,
@@ -299,12 +302,12 @@ export const AnalyticsWeatherTab: React.FC<AnalyticsWeatherTabProps> = ({
                         }}
                       />
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
                       <span>
                         山頂快晴 <strong style={{ color: 'var(--text-primary)' }}>{cd.summitClearRate}%</strong>
                       </span>
                       <span>
-                        1000m+ <strong>{cd.midMountainOrAboveRate}%</strong> ／ 平均上限 <strong>{cd.avgVisibleElevationM}m</strong>
+                        1000m+ <strong>{cd.midMountainOrAboveRate}%</strong> ／ 上限 <strong>{cd.avgVisibleElevationM}m</strong>
                       </span>
                     </div>
                   </div>

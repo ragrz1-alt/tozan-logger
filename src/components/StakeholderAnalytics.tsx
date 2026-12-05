@@ -6,7 +6,6 @@ import {
   Compass,
   Layers,
   Mountain,
-  Sparkles,
   Sun,
   TrendingUp,
 } from 'lucide-react';
@@ -14,7 +13,6 @@ import { isEntryEnter, type LogEntry } from '../utils/logParser';
 import type { WeatherData } from '../utils/weatherApi';
 import type { ImageAnalysis } from '../hooks/useCameraAnalysis';
 import { buildPeriodFactSheet, isDateMatchingPeriod } from '../utils/aiAnalytics';
-import { MonthlyAIAnalysisModal } from './MonthlyAIAnalysisModal';
 import { AnalyticsOverviewTab } from './analytics/AnalyticsOverviewTab';
 import { AnalyticsDemandTab, type DemandSubMode } from './analytics/AnalyticsDemandTab';
 import { AnalyticsRiskTab } from './analytics/AnalyticsRiskTab';
@@ -127,7 +125,6 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
   cameraAnalysis = {},
   availableYears = [],
   onSelectDate,
-  isAdmin = false,
 }) => {
   const defaultYear = availableYears.length > 0 ? availableYears[availableYears.length - 1] : '2026';
 
@@ -136,7 +133,6 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
   const [targetCourse, setTargetCourse] = useState<'all' | 'oshidomari' | 'kutsugata'>('all');
   const [targetYear, setTargetYear] = useState<string>(defaultYear);
   const [targetMonth, setTargetMonth] = useState<string>('all');
-  const [isAIModalOpen, setIsAIModalOpen] = useState(false);
 
   const courseName =
     targetCourse === 'oshidomari'
@@ -154,15 +150,14 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
   }, [targetMonth]);
 
   const periodDisplayBadge = useMemo(() => {
-    if (targetMonth === 'all') return '夏山(6〜9月)';
-    if (targetMonth === 'winter') return '秋冬春(10〜5月)';
-    if (targetMonth === 'year') return '年間(1〜12月)';
+    if (targetMonth === 'all') return '夏山（6〜9月）';
+    if (targetMonth === 'winter') return '秋冬春（10〜5月）';
+    if (targetMonth === 'year') return '年間（1〜12月）';
     return `${targetMonth}月`;
   }, [targetMonth]);
 
   const handleTabChange = (nextTab: MainTabType) => {
     setActiveTab(nextTab);
-    // 気象タブで冬期/10月を選んだ状態で夏山専用タブへ戻った場合、自動で夏山通期へ復帰して空表示を防止
     if (nextTab !== 'weather' && WINTER_MONTH_KEYS.includes(targetMonth)) {
       setTargetMonth('all');
     }
@@ -224,7 +219,6 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
       ? `${diffEnter >= 0 ? '+' : ''}${((diffEnter / prevTotalEnter) * 100).toFixed(1)}`
       : null;
 
-  // 共通ファクトシートエンジン（targetYear === 'all' も正しく反映）
   const factSheet = useMemo(() => {
     return buildPeriodFactSheet({
       year: targetYear,
@@ -269,7 +263,6 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
 
   const sunZone = getSunlightZone(targetMonth);
   const isForecastSubMode = activeTab === 'demand' && demandMode === 'forecast';
-  const showPastFilters = !isForecastSubMode;
 
   const tabs: Array<{ id: MainTabType; label: string; icon: React.ComponentType<{ size?: number }> }> = [
     { id: 'overview', label: '概況・動態', icon: TrendingUp },
@@ -282,7 +275,7 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
     <div
       className="card"
       style={{
-        marginTop: '0.85rem',
+        marginTop: '1rem',
         border: '1px solid var(--border-color)',
         backgroundColor: 'var(--bg-secondary)',
         overflow: 'hidden',
@@ -290,26 +283,20 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
         padding: 0,
       }}
     >
-      {/* ===== 1. 1行コンパクトヘッダー ＆ スマートフィルターバー ===== */}
+      {/* ===== 1. 固定タイトル＆下線型4タブ（可変要素ゼロでレイアウトシフト防止） ===== */}
       <div
         style={{
-          padding: '0.85rem 1.25rem',
-          borderBottom: '1px solid var(--border-color)',
+          padding: '1rem 1.4rem 0 1.4rem',
           backgroundColor: 'var(--bg-primary)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '0.75rem',
+          borderBottom: '1px solid var(--border-color)',
         }}
       >
-        {/* 左：タイトル＋現在スコープ */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', marginBottom: '0.7rem' }}>
           <div
             style={{
-              width: '32px',
-              height: '32px',
-              borderRadius: '8px',
+              width: '34px',
+              height: '34px',
+              borderRadius: '9px',
               backgroundColor: '#1e293b',
               display: 'flex',
               alignItems: 'center',
@@ -318,251 +305,238 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
               flexShrink: 0,
             }}
           >
-            <BarChart3 size={17} />
+            <BarChart3 size={18} />
           </div>
-          <h2 style={{ fontSize: '1.08rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
-            利用解析ダッシュボード
+          <h2 style={{ fontSize: '1.16rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
+            利尻山 利用解析ダッシュボード
           </h2>
-          {showPastFilters && (
-            <span
-              style={{
-                fontSize: '0.74rem',
-                fontWeight: 700,
-                padding: '0.14rem 0.55rem',
-                borderRadius: '999px',
-                backgroundColor: 'var(--bg-secondary)',
-                color: 'var(--text-secondary)',
-                border: '1px solid var(--border-color)',
-              }}
-            >
-              {courseName} · {targetYear === 'all' ? '全年度累計' : `${targetYear}年`} · {periodDisplayBadge}
-            </span>
-          )}
         </div>
 
-        {/* 右：タブ連動スマートフィルター（翌年予測モード時は過去フィルターを隠して二重UIを解消） */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
-          {showPastFilters && (
-            <>
-              {/* コース切替（気象タブではコースに依存しないため非表示） */}
-              {activeTab !== 'weather' && (
-                <div
-                  style={{
-                    display: 'inline-flex',
-                    backgroundColor: 'var(--bg-secondary)',
-                    borderRadius: '8px',
-                    padding: '0.16rem',
-                    border: '1px solid var(--border-color)',
-                  }}
-                >
-                  {[
-                    { id: 'all' as const, label: '全体', icon: Layers },
-                    { id: 'oshidomari' as const, label: '鴛泊', icon: Mountain },
-                    { id: 'kutsugata' as const, label: '沓形', icon: Compass },
-                  ].map(c => {
-                    const Icon = c.icon;
-                    const active = targetCourse === c.id;
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => setTargetCourse(c.id)}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.25rem',
-                          padding: '0.28rem 0.55rem',
-                          fontSize: '0.76rem',
-                          fontWeight: 700,
-                          borderRadius: '6px',
-                          border: 'none',
-                          cursor: 'pointer',
-                          backgroundColor: active ? 'var(--bg-primary)' : 'transparent',
-                          color: active ? '#2563eb' : 'var(--text-secondary)',
-                          boxShadow: active ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
-                        }}
-                      >
-                        <Icon size={12} />
-                        <span>{c.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* 年度選択 */}
-              <select
-                value={targetYear}
-                onChange={e => setTargetYear(e.target.value)}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.35rem',
+            overflowX: 'auto',
+          }}
+        >
+          {tabs.map(tab => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleTabChange(tab.id)}
                 style={{
-                  padding: '0.32rem 0.55rem',
-                  borderRadius: '8px',
-                  border: '1px solid var(--border-color)',
-                  backgroundColor: 'var(--bg-secondary)',
-                  color: 'var(--text-primary)',
-                  fontWeight: 700,
-                  fontSize: '0.78rem',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                  padding: '0.72rem 1.05rem',
+                  border: 'none',
+                  borderBottom: active ? '3px solid #2563eb' : '3px solid transparent',
+                  backgroundColor: 'transparent',
+                  color: active ? '#2563eb' : 'var(--text-secondary)',
+                  fontWeight: active ? 800 : 700,
+                  fontSize: '0.92rem',
                   cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  marginBottom: '-1px',
+                  transition: 'color 0.15s ease, border-color 0.15s ease',
                 }}
               >
-                <option value="all">全年度 (累計)</option>
-                {availableYears.map(y => (
-                  <option key={y} value={y}>
-                    {y}年
-                  </option>
-                ))}
-              </select>
+                <Icon size={16} />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
-              {/* 月・シーズン切替（夏山タブは6-9月のみ、気象タブは通年・冬期まで選択可能） */}
+      {/* ===== 2. 独立した固定位置フィルターバー（左寄せ・等幅ボタンでクリック時に1pxも動かない） ===== */}
+      <div
+        style={{
+          padding: '0.75rem 1.4rem',
+          minHeight: '58px',
+          backgroundColor: 'var(--bg-secondary)',
+          borderBottom: '1px solid var(--border-color)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'flex-start',
+          flexWrap: 'wrap',
+          gap: '0.75rem',
+        }}
+      >
+        {isForecastSubMode ? (
+          <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+            翌年混雑カレンダーは全期間の鴛泊ログ×気象データから自動学習しています（予測年の切替は下のカレンダー上部で行えます）
+          </div>
+        ) : (
+          <>
+            {/* ① 年度セレクト（固定幅） */}
+            <select
+              aria-label="対象年度"
+              value={targetYear}
+              onChange={e => setTargetYear(e.target.value)}
+              style={{
+                width: '132px',
+                height: '38px',
+                padding: '0 0.7rem',
+                borderRadius: '8px',
+                border: '1px solid var(--border-color)',
+                backgroundColor: 'var(--bg-primary)',
+                color: 'var(--text-primary)',
+                fontWeight: 700,
+                fontSize: '0.88rem',
+                cursor: 'pointer',
+                flexShrink: 0,
+              }}
+            >
+              <option value="all">全年度 累計</option>
+              {availableYears.map(y => (
+                <option key={y} value={y}>
+                  {y}年
+                </option>
+              ))}
+            </select>
+
+            {/* ② 月・期間切替（全ボタン等幅固定 → 夏山↔6月クリックで位置ズレゼロ） */}
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                backgroundColor: 'var(--bg-primary)',
+                borderRadius: '8px',
+                padding: '3px',
+                border: '1px solid var(--border-color)',
+                gap: '2px',
+                flexShrink: 0,
+              }}
+            >
+              {[
+                { id: 'all', label: '夏山' },
+                { id: '6', label: '6月' },
+                { id: '7', label: '7月' },
+                { id: '8', label: '8月' },
+                { id: '9', label: '9月' },
+              ].map(m => {
+                const active = targetMonth === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setTargetMonth(m.id)}
+                    style={{
+                      minWidth: '58px',
+                      height: '32px',
+                      padding: '0 0.55rem',
+                      fontSize: '0.86rem',
+                      fontWeight: 700,
+                      borderRadius: '6px',
+                      border: 'none',
+                      cursor: 'pointer',
+                      textAlign: 'center',
+                      backgroundColor: active ? '#2563eb' : 'transparent',
+                      color: active ? '#fff' : 'var(--text-primary)',
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* ③ コース切替（夏山タブのみ表示、左側の年度・月ボタンの後に置くので影響ゼロ） */}
+            {activeTab !== 'weather' ? (
               <div
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  backgroundColor: 'var(--bg-secondary)',
+                  backgroundColor: 'var(--bg-primary)',
                   borderRadius: '8px',
-                  padding: '0.16rem',
+                  padding: '3px',
                   border: '1px solid var(--border-color)',
-                  gap: '0.1rem',
+                  gap: '2px',
+                  flexShrink: 0,
                 }}
               >
                 {[
-                  { id: 'all', label: '夏山' },
-                  { id: '6', label: '6月' },
-                  { id: '7', label: '7月' },
-                  { id: '8', label: '8月' },
-                  { id: '9', label: '9月' },
-                ].map(m => {
-                  const active = targetMonth === m.id;
+                  { id: 'all' as const, label: '全体', icon: Layers },
+                  { id: 'oshidomari' as const, label: '鴛泊', icon: Mountain },
+                  { id: 'kutsugata' as const, label: '沓形', icon: Compass },
+                ].map(c => {
+                  const Icon = c.icon;
+                  const active = targetCourse === c.id;
                   return (
                     <button
-                      key={m.id}
+                      key={c.id}
                       type="button"
-                      onClick={() => setTargetMonth(m.id)}
+                      onClick={() => setTargetCourse(c.id)}
                       style={{
-                        padding: '0.28rem 0.5rem',
-                        fontSize: '0.75rem',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '0.3rem',
+                        minWidth: '68px',
+                        height: '32px',
+                        padding: '0 0.6rem',
+                        fontSize: '0.86rem',
                         fontWeight: 700,
                         borderRadius: '6px',
                         border: 'none',
                         cursor: 'pointer',
-                        backgroundColor: active ? '#2563eb' : 'transparent',
-                        color: active ? '#fff' : 'var(--text-secondary)',
+                        backgroundColor: active ? '#1e293b' : 'transparent',
+                        color: active ? '#ffffff' : 'var(--text-primary)',
                       }}
                     >
-                      {m.label}
+                      <Icon size={14} />
+                      <span>{c.label}</span>
                     </button>
                   );
                 })}
-
-                {activeTab === 'weather' && (
-                  <select
-                    value={WINTER_MONTH_KEYS.includes(targetMonth) ? targetMonth : ''}
-                    onChange={e => {
-                      if (e.target.value) setTargetMonth(e.target.value);
-                    }}
-                    style={{
-                      padding: '0.24rem 0.4rem',
-                      fontSize: '0.74rem',
-                      fontWeight: 700,
-                      borderRadius: '6px',
-                      border: WINTER_MONTH_KEYS.includes(targetMonth)
-                        ? '1px solid #2563eb'
-                        : '1px solid transparent',
-                      backgroundColor: WINTER_MONTH_KEYS.includes(targetMonth)
-                        ? 'rgba(37, 99, 235, 0.12)'
-                        : 'var(--bg-primary)',
-                      color: WINTER_MONTH_KEYS.includes(targetMonth) ? '#1d4ed8' : 'var(--text-secondary)',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <option value="">通年・冬期…</option>
-                    <option value="year">年間 (1〜12月)</option>
-                    <option value="winter">秋冬春 (10〜5月)</option>
-                    <option value="10">10月</option>
-                    <option value="11">11月</option>
-                    <option value="12">12月</option>
-                    <option value="1">1月</option>
-                    <option value="2">2月</option>
-                    <option value="3">3月</option>
-                    <option value="4">4月</option>
-                    <option value="5">5月</option>
-                  </select>
-                )}
               </div>
-            </>
-          )}
-
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={() => setIsAIModalOpen(true)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.32rem',
-                padding: '0.36rem 0.72rem',
-                borderRadius: '8px',
-                border: 'none',
-                backgroundColor: '#1e293b',
-                color: '#fff',
-                fontWeight: 700,
-                fontSize: '0.76rem',
-                cursor: 'pointer',
-              }}
-            >
-              <Sparkles size={13} />
-              <span>AIレポート</span>
-            </button>
-          )}
-        </div>
+            ) : (
+              <select
+                aria-label="通年・冬期期間"
+                value={WINTER_MONTH_KEYS.includes(targetMonth) ? targetMonth : ''}
+                onChange={e => {
+                  if (e.target.value) setTargetMonth(e.target.value);
+                }}
+                style={{
+                  width: '176px',
+                  height: '38px',
+                  padding: '0 0.65rem',
+                  fontSize: '0.86rem',
+                  fontWeight: 700,
+                  borderRadius: '8px',
+                  border: WINTER_MONTH_KEYS.includes(targetMonth)
+                    ? '2px solid #2563eb'
+                    : '1px solid var(--border-color)',
+                  backgroundColor: 'var(--bg-primary)',
+                  color: WINTER_MONTH_KEYS.includes(targetMonth) ? '#1d4ed8' : 'var(--text-primary)',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                <option value="">通年・冬期を選択…</option>
+                <option value="year">年間通期 (1〜12月)</option>
+                <option value="winter">秋冬春期 (10〜5月)</option>
+                <option value="10">10月</option>
+                <option value="11">11月</option>
+                <option value="12">12月</option>
+                <option value="1">1月</option>
+                <option value="2">2月</option>
+                <option value="3">3月</option>
+                <option value="4">4月</option>
+                <option value="5">5月</option>
+              </select>
+            )}
+          </>
+        )}
       </div>
 
-      {/* ===== 2. シンプルな下線型4タブナビゲーション ===== */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.25rem',
-          padding: '0 1.25rem',
-          backgroundColor: 'var(--bg-primary)',
-          borderBottom: '1px solid var(--border-color)',
-          overflowX: 'auto',
-        }}
-      >
-        {tabs.map(tab => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => handleTabChange(tab.id)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-                padding: '0.72rem 0.95rem',
-                border: 'none',
-                borderBottom: active ? '2.5px solid #2563eb' : '2.5px solid transparent',
-                backgroundColor: 'transparent',
-                color: active ? '#2563eb' : 'var(--text-secondary)',
-                fontWeight: active ? 800 : 700,
-                fontSize: '0.84rem',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                marginBottom: '-1px',
-                transition: 'color 0.15s ease, border-color 0.15s ease',
-              }}
-            >
-              <Icon size={15} />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* ===== 3. 各タブのメインコンテンツ ===== */}
-      <div style={{ padding: '1.15rem 1.25rem' }}>
+      {/* ===== 3. 各タブのメインコンテンツ（ゆったりした余白） ===== */}
+      <div style={{ padding: '1.4rem' }}>
         {activeTab === 'overview' && (
           <AnalyticsOverviewTab
             factSheet={factSheet}
@@ -604,28 +578,6 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
           />
         )}
       </div>
-
-      {/* AI解析モーダル（前年比YoY付きファクトシートを連携） */}
-      <MonthlyAIAnalysisModal
-        isOpen={isAIModalOpen}
-        onClose={() => setIsAIModalOpen(false)}
-        analysisData={{
-          year: targetYear,
-          month: activeMonthForSheet,
-          courseName,
-          selectedCourse: targetCourse,
-          totalEnter: currentTotalEnter,
-          prevTotalEnter,
-          diffEnter,
-          diffPercent,
-          peakDate: topDays[0]?.date,
-          peakCount: topDays[0]?.enter || 0,
-          dailyEntries: dailyList,
-          rawEntries: filteredEntries,
-          weatherData,
-          cameraAnalysis,
-        }}
-      />
     </div>
   );
 };

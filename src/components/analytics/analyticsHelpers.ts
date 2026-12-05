@@ -25,22 +25,25 @@ export const TABLE_STYLES = {
   table: {
     width: '100%',
     borderCollapse: 'collapse' as const,
-    fontSize: '0.83rem',
+    fontSize: '0.9rem',
+    lineHeight: 1.55,
     textAlign: 'left' as const,
+    fontVariantNumeric: 'tabular-nums' as const,
   },
   theadRow: {
     backgroundColor: 'var(--bg-secondary)',
     borderBottom: '1px solid var(--border-color)',
     color: 'var(--text-secondary)',
-    fontSize: '0.75rem',
+    fontSize: '0.82rem',
   },
   th: {
-    padding: '0.55rem 0.85rem',
+    padding: '0.72rem 1rem',
     fontWeight: 700,
     whiteSpace: 'nowrap' as const,
   },
   td: {
-    padding: '0.58rem 0.85rem',
+    padding: '0.8rem 1rem',
     borderBottom: '1px solid var(--border-color)',
+    verticalAlign: 'middle' as const,
   },
 };
