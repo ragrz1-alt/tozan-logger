@@ -19,6 +19,12 @@ import {
   type ImageAnalysis,
   type CameraId,
 } from '../hooks/useCameraAnalysis';
+import {
+  DEFAULT_VERIFIED_PARAMS,
+  getCalendarTier,
+  getSeasonBucket,
+  predictClimbersForRow,
+} from './crowdForecast';
 
 export interface AIAnalysisRequest {
   year: string;
@@ -142,32 +148,64 @@ export interface WindDirectionCameraStat {
   bestDirectionLabel: string;
 }
 
+export interface HazardDayStat {
+  date: string;
+  displayDate: string;
+  enter: number;
+  exit: number;
+  rain: number;
+  wind: number;
+  level: 1 | 2;
+  reason: string;
+  mountainCategory: 'clear' | 'cloudy' | 'foggy' | 'unknown';
+}
+
+export interface HourlyFlowStat {
+  hour: number;
+  hourLabel: string;
+  enterCount: number;
+  exitCount: number;
+  avgDailyEnter: number;
+  avgDailyExit: number;
+  avgOccupancy: number; // 1稼働日あたりの推定山内同時滞留人数
+}
+
 export interface PeriodFactSheet {
   periodLabel: string;
   courseName: string;
   totalEnter: number;
-  daysCount: number;
-  avgEnter: number;
+  totalExit: number;
+  daysCount: number; // 観測・対象全日数（気象/カメラ含む）
+  activeDaysCount: number; // カウンター稼働日数（入山or下山 > 0）
+  avgEnter: number; // 稼働日ベース1日平均入山者数
   weekdayAvgEnter: number;
   holidayAvgEnter: number;
   top5ConcentrationRatio: number;
+  spikeDaysCount: number; // 200人超スパイク実績日数
+  crowdedDaysCount: number; // 180人超激混み実績日数
   oshidomariEnter: number;
   kutsugataEnter: number;
   avgEnterTimeStr: string;
   avgExitTimeStr: string;
   avgDurationStr: string;
   avgDurationMinutes: number;
+  peakOccupancyHour: string; // 山内滞留ピーク時間帯
+  peakAvgOccupancy: number; // 1日平均の山内同時滞留ピーク人数
+  hourlyFlow: HourlyFlowStat[];
   // リスク指標
   lateEnterTotal: number;
   lateEnterRatio: number;
   lateExitTotal: number;
   lateExitRatio: number;
   afterSunsetExitTotal: number;
-  midnightEnterTotal: number;
+  earlyMorningEnterTotal: number; // 01:00〜03:59（未明・ご来光狙い層）
+  midnightEnterTotal: number; // 21:00〜00:59（夜間・誤検知含む参考値）
+  hazardDays: HazardDayStat[];
   hazardDaysEnterTotal: number;
   hazardDaysCount: number;
   topLateExitDays: LateExitRiskDay[];
   topLateEnterDays: { date: string; displayDate: string; count: number; totalEnter: number; weatherText: string }[];
+  topMidnightDays: { date: string; displayDate: string; count: number; weatherText: string }[];
   // 気象・雲量指標
   baseSunnyDays: number;
   baseSunnyRate: number;
@@ -183,18 +221,20 @@ export interface PeriodFactSheet {
   afternoonSummitClearRate: number; // 13〜15時平均山頂快晴率 (%)
   cameraDirectionTotals: CameraDirectionTotalStat[];
   windDirectionCameraStats: WindDirectionCameraStat[];
-  // 誘客チャンス喪失・週別効率（6/20〜9/30コアシーズン基準＋提案B）
+  // 誘客チャンス喪失・旬別効率（6/20〜9/30コアシーズン基準＋カレンダー期待値連動）
   goodWeatherDaysCount: number;
   superPrimeOpportunityCount: number;
   opportunityLossDays: OpportunityLossDay[];
   weeklyStats: WeeklyEfficiencyStat[];
   bestPromoWeek: string | null;
+  bestAutumnPromoWeek: string | null;
   highestRiskWeek: string | null;
   promptSummaryText: string;
 }
 
 const REPORT_MODELS = [
   'gemini-4-hydrogen',
+  'gemini-3.8-flash',
   'gemini-3.7-flash',
   'gemini-3.6-flash',
   'gemini-3.5-flash-lite',
@@ -326,17 +366,24 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
   });
 
   const filteredDaily = Object.values(dailyMap).sort((a, b) => a.date.localeCompare(b.date));
+  const activeDaily = filteredDaily.filter(d => d.enter > 0 || d.exit > 0);
+  const formatDisplayDate = (dateStr: string) =>
+    format(parseISO(dateStr), year === 'all' ? 'yyyy/M/d(E)' : 'M/d(E)', { locale: ja });
 
   // 対象期間のrawEntries抽出
   const filteredRaw = rawEntries.filter(e => isDateMatchingPeriod(e.dateStr, year, month));
 
   const daysCount = filteredDaily.length;
+  const activeDaysCount = activeDaily.length;
   const totalEnter = filteredDaily.reduce((s, d) => s + d.enter, 0);
-  const avgEnter = daysCount > 0 ? Math.round(totalEnter / daysCount) : 0;
+  const totalExit = filteredDaily.reduce((s, d) => s + d.exit, 0);
+  const avgEnter = activeDaysCount > 0 ? Math.round(totalEnter / activeDaysCount) : 0;
+  const spikeDaysCount = activeDaily.filter(d => d.enter >= 200).length;
+  const crowdedDaysCount = activeDaily.filter(d => d.enter >= 180).length;
 
-  // 平日 vs 休日・祝日平均
-  const holidayDays = filteredDaily.filter(d => isHolidayOrWeekend(d.date));
-  const weekdayDays = filteredDaily.filter(d => !isHolidayOrWeekend(d.date));
+  // 平日 vs 休日・祝日平均（カウンター稼働日ベースで算出）
+  const holidayDays = activeDaily.filter(d => isHolidayOrWeekend(d.date));
+  const weekdayDays = activeDaily.filter(d => !isHolidayOrWeekend(d.date));
   const holidayAvgEnter =
     holidayDays.length > 0
       ? Math.round(holidayDays.reduce((s, d) => s + d.enter, 0) / holidayDays.length)
@@ -352,8 +399,8 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
     return md < '06-20' || md > '09-30';
   };
 
-  const coreSeasonDaily = filteredDaily.filter(d => !isEarlyPreSeasonDate(d.date));
-  const baseForExpected = coreSeasonDaily.length > 0 ? coreSeasonDaily : filteredDaily;
+  const coreSeasonDaily = activeDaily.filter(d => !isEarlyPreSeasonDate(d.date));
+  const baseForExpected = coreSeasonDaily.length > 0 ? coreSeasonDaily : activeDaily;
   const coreAvgEnter =
     baseForExpected.length > 0
       ? Math.round(baseForExpected.reduce((s, d) => s + d.enter, 0) / baseForExpected.length)
@@ -369,8 +416,38 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
       ? Math.round(coreWeekdays.reduce((s, d) => s + d.enter, 0) / coreWeekdays.length)
       : coreAvgEnter;
 
+  // カレンダー並びモデル（季節×連休位置）を対象コース・各年度のボリュームへ自動キャリブレーション
+  const calModelYearScale: Record<string, number> = {};
+  let globalCalScale = 1.0;
+  {
+    const yearAcc: Record<string, { actual: number; model: number; n: number }> = {};
+    let gActual = 0;
+    let gModel = 0;
+    for (const d of baseForExpected) {
+      const w = weatherData[d.date];
+      if (w && (w.precipitation || 0) >= 5) continue;
+      const dt = parseISO(d.date);
+      const mp = predictClimbersForRow(getSeasonBucket(dt), getCalendarTier(dt), DEFAULT_VERIFIED_PARAMS);
+      if (mp <= 0) continue;
+      const yKey = d.date.slice(0, 4);
+      if (!yearAcc[yKey]) yearAcc[yKey] = { actual: 0, model: 0, n: 0 };
+      yearAcc[yKey].actual += d.enter;
+      yearAcc[yKey].model += mp;
+      yearAcc[yKey].n += 1;
+      gActual += d.enter;
+      gModel += mp;
+    }
+    if (gModel > 0 && gActual > 0) {
+      globalCalScale = Math.max(0.05, Math.min(2.5, gActual / gModel));
+    }
+    for (const [yKey, acc] of Object.entries(yearAcc)) {
+      calModelYearScale[yKey] =
+        acc.n >= 10 && acc.model > 0 ? Math.max(0.05, Math.min(2.5, acc.actual / acc.model)) : globalCalScale;
+    }
+  }
+
   // 上位5日集中率
-  const sortedByEnter = [...filteredDaily].sort((a, b) => b.enter - a.enter);
+  const sortedByEnter = [...activeDaily].sort((a, b) => b.enter - a.enter);
   const top5Sum = sortedByEnter.slice(0, 5).reduce((s, d) => s + d.enter, 0);
   const top5ConcentrationRatio = totalEnter > 0 ? Math.round((top5Sum / totalEnter) * 1000) / 10 : 0;
 
@@ -380,12 +457,18 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
   let totalRawEnter = 0;
   let totalRawExit = 0;
   let enterHourSum = 0;
+  let validEnterTimeCount = 0;
   let exitHourSum = 0;
+  let validExitTimeCount = 0;
 
   let lateEnterTotal = 0; // 10:30〜14:00
   let lateExitTotal = 0;  // 17:00〜23:59
   let afterSunsetExitTotal = 0;
-  let midnightEnterTotal = 0; // 21:00〜00:59
+  let earlyMorningEnterTotal = 0; // 01:00〜03:59（未明・ご来光狙い層）
+  let midnightEnterTotal = 0; // 21:00〜00:59（夜間・誤検知含む参考値）
+
+  const hourlyEnterBuckets = new Array<number>(24).fill(0);
+  const hourlyExitBuckets = new Array<number>(24).fill(0);
 
   const dayRawStats: Record<
     string,
@@ -393,7 +476,9 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
       enterCount: number;
       exitCount: number;
       enterHourSum: number;
+      validEnterTimeCount: number;
       exitHourSum: number;
+      validExitTimeCount: number;
       lateEnter: number;
       lateExit: number;
       afterSunsetExit: number;
@@ -406,7 +491,9 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
       enterCount: 0,
       exitCount: 0,
       enterHourSum: 0,
+      validEnterTimeCount: 0,
       exitHourSum: 0,
+      validExitTimeCount: 0,
       lateEnter: 0,
       lateExit: 0,
       afterSunsetExit: 0,
@@ -425,7 +512,9 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
         enterCount: 0,
         exitCount: 0,
         enterHourSum: 0,
+        validEnterTimeCount: 0,
         exitHourSum: 0,
+        validExitTimeCount: 0,
         lateEnter: 0,
         lateExit: 0,
         afterSunsetExit: 0,
@@ -437,9 +526,12 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
     if (isEnter) {
       totalRawEnter++;
       ds.enterCount++;
+      if (entry.hour >= 0 && entry.hour < 24) hourlyEnterBuckets[entry.hour]++;
       if (preciseHour >= 3.0 && preciseHour <= 16.0) {
         enterHourSum += preciseHour;
+        validEnterTimeCount++;
         ds.enterHourSum += preciseHour;
+        ds.validEnterTimeCount++;
       }
       if (entry.course === 'kutsugata') kutsugataEnter++;
       else oshidomariEnter++;
@@ -448,6 +540,9 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
         lateEnterTotal++;
         ds.lateEnter++;
       }
+      if (entry.hour >= 1 && entry.hour <= 3) {
+        earlyMorningEnterTotal++;
+      }
       if (entry.hour >= 21 || entry.hour === 0) {
         midnightEnterTotal++;
         ds.midnightEnter++;
@@ -455,9 +550,12 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
     } else {
       totalRawExit++;
       ds.exitCount++;
+      if (entry.hour >= 0 && entry.hour < 24) hourlyExitBuckets[entry.hour]++;
       if (preciseHour >= 8.0 && preciseHour <= 22.0) {
         exitHourSum += preciseHour;
+        validExitTimeCount++;
         ds.exitHourSum += preciseHour;
+        ds.validExitTimeCount++;
       }
       if (entry.hour >= 17) {
         lateExitTotal++;
@@ -470,21 +568,54 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
     }
   });
 
-  const avgEnterHour = totalRawEnter > 0 ? enterHourSum / totalRawEnter : 6.0;
-  const avgExitHour = totalRawExit > 0 ? exitHourSum / totalRawExit : 14.5;
-  const avgEnterTimeStr = totalRawEnter > 0 ? formatHourFloat(avgEnterHour) : '--:--';
-  const avgExitTimeStr = totalRawExit > 0 ? formatHourFloat(avgExitHour) : '--:--';
+  // 分子と分母を完全一致させた平均入山・下山時刻
+  const avgEnterHour = validEnterTimeCount > 0 ? enterHourSum / validEnterTimeCount : 6.0;
+  const avgExitHour = validExitTimeCount > 0 ? exitHourSum / validExitTimeCount : 14.5;
+  const avgEnterTimeStr = validEnterTimeCount > 0 ? formatHourFloat(avgEnterHour) : '--:--';
+  const avgExitTimeStr = validExitTimeCount > 0 ? formatHourFloat(avgExitHour) : '--:--';
   const avgDurationMinutes =
-    totalRawEnter > 0 && avgExitHour > avgEnterHour ? Math.round((avgExitHour - avgEnterHour) * 60) : 0;
+    validEnterTimeCount > 0 && validExitTimeCount > 0 && avgExitHour > avgEnterHour
+      ? Math.round((avgExitHour - avgEnterHour) * 60)
+      : 0;
   const avgDurationStr =
     avgDurationMinutes > 0
       ? `約${Math.floor(avgDurationMinutes / 60)}時間${avgDurationMinutes % 60}分`
       : '記録なし(冬期/期間外)';
 
+  // 時間帯別フロー ＆ 山内同時滞留カーブ（1稼働日平均・03:00起算で夜間ノイズを除外）
+  const flowDenom = Math.max(activeDaysCount, 1);
+  let cumAvgIn = 0;
+  let cumAvgOut = 0;
+  let peakAvgOccupancy = 0;
+  let peakOccupancyHour = '--:--';
+  const hourlyFlow: HourlyFlowStat[] = Array.from({ length: 24 }, (_, h) => {
+    const avgDailyEnter = Math.round((hourlyEnterBuckets[h] / flowDenom) * 10) / 10;
+    const avgDailyExit = Math.round((hourlyExitBuckets[h] / flowDenom) * 10) / 10;
+    let avgOccupancy = 0;
+    if (h >= 3) {
+      cumAvgIn += hourlyEnterBuckets[h] / flowDenom;
+      cumAvgOut += hourlyExitBuckets[h] / flowDenom;
+      avgOccupancy = Math.max(0, Math.round((cumAvgIn - cumAvgOut) * 10) / 10);
+      if (avgOccupancy > peakAvgOccupancy) {
+        peakAvgOccupancy = avgOccupancy;
+        peakOccupancyHour = `${h.toString().padStart(2, '0')}:00`;
+      }
+    }
+    return {
+      hour: h,
+      hourLabel: `${h.toString().padStart(2, '0')}:00`,
+      enterCount: hourlyEnterBuckets[h],
+      exitCount: hourlyExitBuckets[h],
+      avgDailyEnter,
+      avgDailyExit,
+      avgOccupancy,
+    };
+  });
+
   const lateEnterRatio = totalRawEnter > 0 ? Math.round((lateEnterTotal / totalRawEnter) * 1000) / 10 : 0;
   const lateExitRatio = totalRawExit > 0 ? Math.round((lateExitTotal / totalRawExit) * 1000) / 10 : 0;
 
-  // 遅発入山TOP5
+  // 遅発入山TOP10（UIでTOP5表示＋展開可能）
   const topLateEnterDays = Object.entries(dayRawStats)
     .filter(([, st]) => st.lateEnter > 0)
     .map(([date, st]) => {
@@ -492,23 +623,39 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
       const wDesc = w ? getWeatherDescription(w.weatherCode, w.precipitation, w.sunshineDuration, date, cameraAnalysis[date]) : null;
       return {
         date,
-        displayDate: format(parseISO(date), 'M/d(E)', { locale: ja }),
+        displayDate: formatDisplayDate(date),
         count: st.lateEnter,
         totalEnter: st.enterCount,
         weatherText: wDesc ? `${wDesc.emoji}${wDesc.text}` : '不明',
       };
     })
     .sort((a, b) => b.count - a.count)
-    .slice(0, 6);
+    .slice(0, 10);
 
-  // 遅延下山（17時以降）TOP8 ＆ 原因自動分類
+  // 深夜・未明入山TOP10（参考値）
+  const topMidnightDays = Object.entries(dayRawStats)
+    .filter(([, st]) => st.midnightEnter > 0)
+    .map(([date, st]) => {
+      const w = weatherData[date];
+      const wDesc = w ? getWeatherDescription(w.weatherCode, w.precipitation, w.sunshineDuration, date, cameraAnalysis[date]) : null;
+      return {
+        date,
+        displayDate: formatDisplayDate(date),
+        count: st.midnightEnter,
+        weatherText: wDesc ? `${wDesc.emoji}${wDesc.text}` : '不明',
+      };
+    })
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 10);
+
+  // 遅延下山（17時以降）TOP10 ＆ 原因自動分類（分子・分母一致の時刻計算）
   const topLateExitDays: LateExitRiskDay[] = Object.entries(dayRawStats)
     .filter(([, st]) => st.lateExit > 0)
     .map(([date, st]) => {
       const w = weatherData[date];
       const wDesc = w ? getWeatherDescription(w.weatherCode, w.precipitation, w.sunshineDuration, date, cameraAnalysis[date]) : null;
-      const dayAvgEnter = st.enterCount > 0 ? st.enterHourSum / st.enterCount : avgEnterHour;
-      const dayAvgExit = st.exitCount > 0 ? st.exitHourSum / st.exitCount : avgExitHour;
+      const dayAvgEnter = st.validEnterTimeCount > 0 ? st.enterHourSum / st.validEnterTimeCount : avgEnterHour;
+      const dayAvgExit = st.validExitTimeCount > 0 ? st.exitHourSum / st.validExitTimeCount : avgExitHour;
       const durMin = dayAvgExit > dayAvgEnter ? Math.round((dayAvgExit - dayAvgEnter) * 60) : 510;
       const durStr = `約${Math.floor(durMin / 60)}時間${durMin % 60}分`;
       const ratio = st.exitCount > 0 ? Math.round((st.lateExit / st.exitCount) * 1000) / 10 : 0;
@@ -532,7 +679,7 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
 
       return {
         date,
-        displayDate: format(parseISO(date), 'M/d(E)', { locale: ja }),
+        displayDate: formatDisplayDate(date),
         totalEnter: st.enterCount,
         lateEnterCount: st.lateEnter,
         lateExitCount: st.lateExit,
@@ -550,7 +697,7 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
       };
     })
     .sort((a, b) => b.lateExitCount - a.lateExitCount)
-    .slice(0, 8);
+    .slice(0, 10);
 
   // 気象・雲量・ハザード・チャンス喪失日の日次スキャン
   let baseSunnyDays = 0;
@@ -564,6 +711,7 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
   let sunnyBaseButFoggySummitDays = 0;
   const morningClearAfternoonBadDays: string[] = [];
 
+  const hazardDays: HazardDayStat[] = [];
   let hazardDaysCount = 0;
   let hazardDaysEnterTotal = 0;
   let goodWeatherDaysCount = 0;
@@ -631,19 +779,21 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
     };
   });
 
-  const getWindGroupKey = (deg?: number): string => {
-    if (deg === undefined || deg === null) return 'south_sw';
+  // 風向欠測・静穏(undefined/null)は除外し、実測風向のみを4グループ分類
+  const getWindGroupKey = (deg?: number | null): string | null => {
+    if (deg === undefined || deg === null || Number.isNaN(deg)) return null;
     if (deg >= 45 && deg < 135) return 'east_se';
     if (deg >= 135 && deg < 225) return 'south_sw';
     if (deg >= 225 && deg < 315) return 'west_nw';
     return 'north_ne';
   };
 
-  // 週別集計マップ
+  // 旬別（上旬1-10日 / 中旬11-20日 / 下旬21-末日）集計マップ
   const weeklyMap: Record<
     string,
     {
       daysCount: number;
+      activeDaysCount: number;
       earlyDaysCount: number;
       goodWeatherDays: number;
       summitClearDays: number;
@@ -670,13 +820,18 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
 
     const mNum = parseInt(d.date.substring(5, 7), 10);
     const dayNum = parseInt(d.date.substring(8, 10), 10);
-    const wNum = Math.min(Math.ceil(dayNum / 7), 5);
-    const weekLabel = month !== null && month > 0 ? `第${wNum}週` : `${mNum}月第${wNum}週`;
+    const junLabel = dayNum <= 10 ? '上旬' : dayNum <= 20 ? '中旬' : '下旬';
+    const weekLabel =
+      month !== null && month > 0
+        ? `${junLabel}(${dayNum <= 10 ? '1〜10日' : dayNum <= 20 ? '11〜20日' : '21日〜末'})`
+        : `${mNum}月${junLabel}`;
     const isEarlyDate = isEarlyPreSeasonDate(d.date);
+    const isActiveDay = d.enter > 0 || d.exit > 0;
 
     if (!weeklyMap[weekLabel]) {
       weeklyMap[weekLabel] = {
         daysCount: 0,
+        activeDaysCount: 0,
         earlyDaysCount: 0,
         goodWeatherDays: 0,
         summitClearDays: 0,
@@ -690,6 +845,7 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
     }
     const wk = weeklyMap[weekLabel];
     wk.daysCount++;
+    if (isActiveDay) wk.activeDaysCount++;
     if (isEarlyDate) wk.earlyDaysCount++;
     wk.totalEnter += d.enter;
     wk.lateEnter += rawSt.lateEnter;
@@ -700,7 +856,7 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
     const validDayCams = (cam || []).filter(isValidCameraAnalysis);
     if (validDayCams.length > 0) {
       const wgKey = getWindGroupKey(w?.windDirection);
-      const wgBucket = windCamMap[wgKey];
+      const wgBucket = wgKey ? windCamMap[wgKey] : null;
       if (wgBucket) wgBucket.daysCount++;
 
       const has07 = validDayCams.some(c => c.fileName.startsWith('07_'));
@@ -806,10 +962,30 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
       midCloudBandSlots += camEval.midCloudBandCount;
     }
 
-    // ハザード日 (雨30mm以上 または 風15m/s以上)
-    if (w && (w.precipitation >= 30.0 || w.windSpeedMax >= 15.0)) {
+    // ハザード日統一基準（レベル2: 雨50mm+ or 風20m/s+ / レベル1: 雨25mm+ or 風15m/s+）
+    const rainVal = w?.precipitation || 0;
+    const windVal = w?.windSpeedMax || 0;
+    if (w && (rainVal >= 25.0 || windVal >= 15.0)) {
+      const level: 1 | 2 = rainVal >= 50.0 || windVal >= 20.0 ? 2 : 1;
+      const reasons: string[] = [];
+      if (rainVal >= 50) reasons.push('災害級大雨(50mm+)');
+      else if (rainVal >= 25) reasons.push('大雨(25mm+)');
+      if (windVal >= 20) reasons.push('暴風(20m/s+)');
+      else if (windVal >= 15) reasons.push('強風(15m/s+)');
+
       hazardDaysCount++;
       hazardDaysEnterTotal += d.enter;
+      hazardDays.push({
+        date: d.date,
+        displayDate: formatDisplayDate(d.date),
+        enter: d.enter,
+        exit: d.exit,
+        rain: rainVal,
+        wind: windVal,
+        level,
+        reason: reasons.join(' / '),
+        mountainCategory: camEval.mountainCategory,
+      });
     }
 
     // 「登山日和（好天日）」の定義
@@ -824,14 +1000,21 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
       wk.goodWeatherDays++;
       wk.goodWeatherEnterSum += d.enter;
 
-      // 6/20〜9/30のコアシーズンのみ誘客チャンス喪失日を判定
-      if (!isEarlyDate) {
+      // 6/20〜9/30のコアシーズンかつカウンター稼働日のみ誘客チャンス喪失日を判定
+      if (!isEarlyDate && isActiveDay) {
         const isHol = isHolidayOrWeekend(d.date);
-        const expected = isHol
+        const dt = parseISO(d.date);
+        const yKey = d.date.slice(0, 4);
+        const yScale = calModelYearScale[yKey] ?? globalCalScale;
+        const modelExpected = Math.round(
+          predictClimbersForRow(getSeasonBucket(dt), getCalendarTier(dt), DEFAULT_VERIFIED_PARAMS) * yScale
+        );
+        const fallbackExpected = isHol
           ? Math.max(coreHolidayAvgEnter, coreAvgEnter)
           : Math.max(coreWeekdayAvgEnter, Math.round(coreAvgEnter * 0.85));
+        const expected = modelExpected >= 8 ? modelExpected : fallbackExpected;
 
-        if (expected > 5 && (d.enter <= expected * 0.75 || d.enter <= coreAvgEnter * 0.7)) {
+        if (expected >= 8 && d.enter <= expected * 0.72) {
           const prevDateStr = format(subDays(parseISO(d.date), 1), 'yyyy-MM-dd');
           const prevW = weatherData[prevDateStr];
           const prevWDesc =
@@ -859,7 +1042,7 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
 
           let causeBadge: OpportunityLossDay['causeBadge'] = '📅 オフピーク・誘客穴場日';
           let causeDetail =
-            '前日・当日ともに穏やかな好天。6月下旬〜8月のコアシーズンにおける平日・端境期の純粋な需要ギャップ（来年度の有力な誘客ターゲット日）';
+            '前日・当日ともに穏やかな好天。季節×カレンダー期待値を大きく下回った純粋な需要ギャップ（有力な誘客ターゲット日）';
 
           if (prevRain >= 10.0 || prevWind >= 13.0) {
             causeBadge = '🚢 前日荒天・交通影響疑い';
@@ -869,16 +1052,16 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
           } else if (mNum === 9) {
             causeBadge = '🍁 秋山好天・条件付き誘客 (⚠️早出必須)';
             causeDetail =
-              '近年は温暖化・降雪の遅れで9月も絶好の秋山シーズン。ただし日没が17時台前半と早いため、「前泊＋早朝5時前入山・15時下山」をセットにした安全条件付き誘客が必須（当日午前フェリー着での入山誘導はNG）';
+              '9月も好天時は絶好の秋山シーズン。ただし日没が17時台前半と早いため、「前泊＋早朝5時前入山・15時下山」をセットにした安全条件付き誘客が必須';
           } else if (isHol) {
             causeBadge = '🏖️ 連休前後・反動減';
             causeDetail =
-              '休日・好天にもかかわらず入山者が伸び悩んだ特異日（連休最終日の移動日や島外イベント競合等の可能性）';
+              '休日・好天にもかかわらず期待値を下回った特異日（連休最終日の移動日や島外イベント競合等の可能性）';
           }
 
           opportunityLossDays.push({
             date: d.date,
-            displayDate: format(parseISO(d.date), 'M/d(E)', { locale: ja }),
+            displayDate: formatDisplayDate(d.date),
             dayType: isHol ? '休日・祝日' : '平日',
             enter: d.enter,
             expectedEnter: expected,
@@ -899,6 +1082,8 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
       }
     }
   });
+
+  hazardDays.sort((a, b) => b.level - a.level || b.rain - a.rain || b.wind - a.wind);
 
   opportunityLossDays.sort((a, b) => {
     if (a.isSuperPrime !== b.isSuperPrime) return a.isSuperPrime ? -1 : 1;
@@ -999,10 +1184,10 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
 
   const baseSunnyRate = daysCount > 0 ? Math.round((baseSunnyDays / daysCount) * 100) : 0;
 
-  // 週別統計の整形と「最重点誘客ターゲット週」「最高リスク週」の特定
+  // 旬別統計の整形と「最重点誘客ターゲット旬（夏山コア優先＋秋山条件付き枠）」「最高リスク旬」の特定
   const weeklyStats: WeeklyEfficiencyStat[] = Object.entries(weeklyMap).map(([weekLabel, st]) => {
     const goodWeatherRate = st.daysCount > 0 ? Math.round((st.goodWeatherDays / st.daysCount) * 100) : 0;
-    const avgEnterPerDay = st.daysCount > 0 ? Math.round(st.totalEnter / st.daysCount) : 0;
+    const avgEnterPerDay = st.activeDaysCount > 0 ? Math.round(st.totalEnter / st.activeDaysCount) : 0;
     const avgEnterOnGoodWeather =
       st.goodWeatherDays > 0 ? Math.round(st.goodWeatherEnterSum / st.goodWeatherDays) : avgEnterPerDay;
     const sunsetInfo = getSunsetHourForDate(st.sampleDate);
@@ -1028,11 +1213,35 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
     };
   });
 
+  // 夏山コア（6月下旬〜8月下旬）から最重点誘客旬を選定（9月末偏重を防止）
+  const summerCoreCandidates = weeklyStats.filter(
+    w => !w.isEarlyPreSeasonWeek && !w.isSeptemberWeek && w.goodWeatherDays >= 2 && w.totalEnter > 0
+  );
+  const autumnCandidates = weeklyStats.filter(
+    w => !w.isEarlyPreSeasonWeek && w.isSeptemberWeek && w.goodWeatherDays >= 2 && w.totalEnter > 0
+  );
+
+  let bestAutumnPromoWeek: string | null = null;
+  if (autumnCandidates.length > 0) {
+    const sortedAutumn = [...autumnCandidates].sort(
+      (a, b) => a.avgEnterOnGoodWeather - b.avgEnterOnGoodWeather || b.goodWeatherRate - a.goodWeatherRate
+    );
+    bestAutumnPromoWeek = sortedAutumn[0].weekLabel;
+  }
+
   let bestPromoWeek: string | null = null;
-  const promoCandidates = weeklyStats.filter(w => !w.isEarlyPreSeasonWeek && w.goodWeatherDays >= 2);
-  if (promoCandidates.length > 0) {
-    promoCandidates.sort((a, b) => a.avgEnterOnGoodWeather - b.avgEnterOnGoodWeather);
-    bestPromoWeek = promoCandidates[0].weekLabel;
+  const preferredSummer = summerCoreCandidates.filter(w => w.goodWeatherRate >= 35);
+  const summerPool = preferredSummer.length > 0 ? preferredSummer : summerCoreCandidates;
+  if (summerPool.length > 0) {
+    const sortedSummer = [...summerPool].sort(
+      (a, b) => a.avgEnterOnGoodWeather - b.avgEnterOnGoodWeather || b.goodWeatherRate - a.goodWeatherRate
+    );
+    bestPromoWeek = sortedSummer[0].weekLabel;
+  } else if (bestAutumnPromoWeek) {
+    bestPromoWeek = bestAutumnPromoWeek;
+  }
+
+  if (bestPromoWeek) {
     const targetObj = weeklyStats.find(w => w.weekLabel === bestPromoWeek);
     if (targetObj) targetObj.isTargetPromoWeek = true;
   }
@@ -1139,7 +1348,7 @@ ${top5DaysText}
 ・遅発入山 (10:30〜14:00・フェリー午前便到着後など): 計 ${lateEnterTotal}人 (全入山の ${lateEnterRatio}%)
 ・遅延下山 (17:00〜23:59): 計 ${lateExitTotal}人 (全下山の ${lateExitRatio}%)、うち日没時刻以降の下山: ${afterSunsetExitTotal}人
 ・深夜・未明入山 (21:00〜00:59): 計 ${midnightEnterTotal}人
-・大雨(30mm以上)/強風(15m/s以上)ハザード日: ${hazardDaysCount}日発生 (ハザード日の強行入山合計: ${hazardDaysEnterTotal}人)
+・大雨(25mm以上)/強風(15m/s以上)ハザード日: ${hazardDaysCount}日発生 (ハザード日の強行入山合計: ${hazardDaysEnterTotal}人)
 ・遅延下山が多発した特異日TOP5と原因分類（スタート遅れ型 vs 山中停滞・バテ・悪天型）:
 ${lateExitText}
 
@@ -1169,27 +1378,37 @@ ${oppLossText}
     periodLabel,
     courseName,
     totalEnter,
+    totalExit,
     daysCount,
+    activeDaysCount,
     avgEnter,
     weekdayAvgEnter,
     holidayAvgEnter,
     top5ConcentrationRatio,
+    spikeDaysCount,
+    crowdedDaysCount,
     oshidomariEnter,
     kutsugataEnter,
     avgEnterTimeStr,
     avgExitTimeStr,
     avgDurationStr,
     avgDurationMinutes,
+    peakOccupancyHour,
+    peakAvgOccupancy,
+    hourlyFlow,
     lateEnterTotal,
     lateEnterRatio,
     lateExitTotal,
     lateExitRatio,
     afterSunsetExitTotal,
+    earlyMorningEnterTotal,
     midnightEnterTotal,
+    hazardDays,
     hazardDaysEnterTotal,
     hazardDaysCount,
     topLateExitDays,
     topLateEnterDays,
+    topMidnightDays,
     baseSunnyDays,
     baseSunnyRate,
     camAnalyzedDays,
@@ -1208,6 +1427,7 @@ ${oppLossText}
     opportunityLossDays,
     weeklyStats,
     bestPromoWeek,
+    bestAutumnPromoWeek,
     highestRiskWeek,
     promptSummaryText,
   };
