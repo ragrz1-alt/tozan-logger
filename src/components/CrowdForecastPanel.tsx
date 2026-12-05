@@ -20,6 +20,7 @@ import {
   AlertTriangle,
   Sparkles,
   Info,
+  Flame,
 } from 'lucide-react';
 import type { LogEntry } from '../utils/logParser';
 import type { WeatherData } from '../utils/weatherApi';
@@ -31,6 +32,7 @@ import {
   simulateDayForecast,
   buildPortalExportPayload,
   CROWD_LEVEL_META,
+  type AdjacentWeatherShift,
   type CrowdLevel,
   type ForecastCalendarDay,
   type WeatherSimInput,
@@ -56,6 +58,12 @@ const WIND_PRESETS: Array<{ id: string; label: string; windMax: number }> = [
   { id: 'calm', label: '穏やか (<6m/s)', windMax: 4.5 },
   { id: 'mod', label: '普通 (6〜8m/s)', windMax: 7.5 },
   { id: 'strong', label: '強風 (9m/s+)', windMax: 11.5 },
+];
+
+const SHIFT_PRESETS: Array<{ id: AdjacentWeatherShift; label: string; desc: string }> = [
+  { id: 'none', label: '通常（×1.00）', desc: '前後日も通常天気' },
+  { id: 'shift_in', label: '前後悪天→当日集中（×1.25）', desc: '前日雨・翌日大雨予報で振替' },
+  { id: 'shift_out', label: '翌日好天→先送り（×0.85）', desc: '翌日快晴予報で様子見' },
 ];
 
 const DOW_HEADER = ['月', '火', '水', '木', '金', '土', '日'];
@@ -84,8 +92,13 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
   }, [latestDataYear]);
 
   const [forecastYear, setForecastYear] = useState<number>(latestDataYear + 1);
-  const [selectedDate, setSelectedDate] = useState<string>(`${latestDataYear + 1}-08-11`);
-  const [simWeather, setSimWeather] = useState<WeatherSimInput>({ precip: 0, windMax: 7.5, sunshine: 11 });
+  const [selectedDate, setSelectedDate] = useState<string>(`${latestDataYear + 1}-07-18`);
+  const [simWeather, setSimWeather] = useState<WeatherSimInput>({
+    precip: 0,
+    windMax: 7.5,
+    sunshine: 11,
+    adjacentShift: 'none',
+  });
   const [copiedNotice, setCopiedNotice] = useState<string | null>(null);
 
   // 全期間の鴛泊ログ×気象データから動的学習＆バックテスト
@@ -112,6 +125,14 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
     for (const d of calendarDays) counts[d.level] += 1;
     return counts;
   }, [calendarDays]);
+
+  const spikeDays = useMemo(
+    () =>
+      calendarDays
+        .filter(d => d.isSpikeCandidate)
+        .sort((a, b) => b.expectedDryClimbers - a.expectedDryClimbers || a.date.localeCompare(b.date)),
+    [calendarDays]
+  );
 
   const simResult = useMemo(
     () => simulateDayForecast(selectedDate, simWeather, modelParams),
@@ -178,12 +199,12 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
               }}
             >
               {modelParams.isFallbackDefault
-                ? '検証済み標準パラメータ使用中（2025〜2026年294日基準）'
-                : `読込データから自動学習済み（${modelParams.trainedYears.join('・')}年 / ${modelParams.trainedDays}日）`}
+                ? '検証済み標準パラメータ（2010〜2026年・最新水準正規化）'
+                : `自動学習済み（${modelParams.trainedYears.length}シーズン / ${modelParams.trainedDays}日・最新水準正規化）`}
             </span>
           </div>
           <p style={{ margin: '0.3rem 0 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-            「季節ベース × 曜日・連休倍率 × 降水・風速・日照倍率」の透明なルール式で算出。日付をクリックすると下の「直前・天気連動シミュレーター」へ反映されます。
+            「季節ベース × カレンダー並び（連休位置・動的お盆・花ピーク土曜）倍率 × 気象倍率」で200人超スパイクまで算出。日付をクリックすると下のシミュレーターへ反映されます。
           </p>
         </div>
 
@@ -270,9 +291,10 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
               📅 {forecastYear}年シーズン 混雑傾向カレンダー（晴〜薄曇り基準・6/1〜10/15）
             </h4>
             <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
-              激混み警戒(Lv4)：<strong style={{ color: '#c84b31' }}>{levelSummary[4]}日</strong> ／ 混雑注意(Lv3)：
+              200人超スパイク本命：<strong style={{ color: '#991b1b' }}>{spikeDays.length}日</strong> ／ 激混み警戒(Lv4)：
+              <strong style={{ color: '#c84b31' }}>{levelSummary[4]}日</strong> ／ 混雑注意(Lv3)：
               <strong style={{ color: '#c2410c' }}>{levelSummary[3]}日</strong> ／ 普通(Lv2)：<strong>{levelSummary[2]}日</strong> ／ 空き(Lv1)：
-              <strong>{levelSummary[1]}日</strong>（赤枠＝祝日）
+              <strong>{levelSummary[1]}日</strong>（赤枠＝祝日・金点＝200人超本命）
             </div>
           </div>
 
@@ -362,8 +384,9 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
                           key={d.date}
                           type="button"
                           onClick={() => setSelectedDate(d.date)}
-                          title={`${d.date} (${d.dowLabel})${d.holidayName ? `【${d.holidayName}】` : ''}\n晴天目安: 約${d.expectedDryClimbers}人 (${d.label})\n${d.note}`}
+                          title={`${d.date} (${d.dowLabel})${d.holidayName ? `【${d.holidayName}】` : ''}\n区分: ${d.tierLabel}\n晴天目安: 約${d.expectedDryClimbers}人 (${d.label}${d.isSpikeCandidate ? ' / 200人超本命' : ''})\n${d.note}`}
                           style={{
+                            position: 'relative',
                             height: '28px',
                             borderRadius: '5px',
                             backgroundColor: meta.bg,
@@ -381,6 +404,20 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
                           }}
                         >
                           {d.day}
+                          {d.isSpikeCandidate && (
+                            <span
+                              style={{
+                                position: 'absolute',
+                                top: '2px',
+                                right: '2px',
+                                width: '5px',
+                                height: '5px',
+                                borderRadius: '999px',
+                                backgroundColor: '#fde047',
+                                boxShadow: '0 0 0 1px rgba(124, 45, 18, 0.55)',
+                              }}
+                            />
+                          )}
                         </button>
                       );
                     })}
@@ -390,6 +427,57 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
             );
           })}
         </div>
+
+        {/* 200人超えスパイク本命日クイック一覧 */}
+        {spikeDays.length > 0 && (
+          <div
+            style={{
+              marginTop: '0.9rem',
+              padding: '0.7rem 0.85rem',
+              borderRadius: '10px',
+              backgroundColor: 'rgba(200, 75, 49, 0.07)',
+              border: '1px solid rgba(200, 75, 49, 0.28)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.45rem', flexWrap: 'wrap' }}>
+              <Flame size={15} color="#c84b31" />
+              <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#991b1b' }}>
+                {forecastYear}年 200人超えスパイク本命日（晴天基準・カレンダー並び予測 / クリックで直前シミュレーターへ）
+              </span>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+              {spikeDays.map(d => {
+                const isSel = selectedDate === d.date;
+                return (
+                  <button
+                    key={d.date}
+                    type="button"
+                    onClick={() => setSelectedDate(d.date)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                      padding: '0.3rem 0.6rem',
+                      borderRadius: '7px',
+                      border: isSel ? '2px solid #1d4ed8' : '1px solid rgba(200, 75, 49, 0.35)',
+                      backgroundColor: isSel ? 'rgba(29, 78, 216, 0.1)' : 'var(--bg-primary)',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.75rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span style={{ color: '#991b1b', fontWeight: 800 }}>
+                      {d.month}/{d.day}({d.dowLabel})
+                    </span>
+                    <span style={{ color: '#c84b31', fontWeight: 900 }}>約{d.expectedDryClimbers}人</span>
+                    <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>[{d.tierLabel}]</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* ===== 3. 直前・天気連動 混雑シミュレーター（宿・パトロール・現場向け） ===== */}
@@ -488,6 +576,37 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
                 })}
               </div>
             </div>
+
+            <div>
+              <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '0.35rem' }}>
+                前後日の天気シフト（予報回避・振替集中）
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                {SHIFT_PRESETS.map(s => {
+                  const active = (simWeather.adjacentShift || 'none') === s.id;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      title={s.desc}
+                      onClick={() => setSimWeather(prev => ({ ...prev, adjacentShift: s.id }))}
+                      style={{
+                        padding: '0.34rem 0.6rem',
+                        borderRadius: '7px',
+                        border: active ? '2px solid #c84b31' : '1px solid var(--border-color)',
+                        backgroundColor: active ? 'rgba(200, 75, 49, 0.12)' : 'var(--bg-primary)',
+                        color: active ? '#991b1b' : 'var(--text-primary)',
+                        fontWeight: 700,
+                        fontSize: '0.75rem',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {s.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -512,18 +631,38 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
                   </span>
                 )}
               </div>
-              <span
-                style={{
-                  padding: '0.24rem 0.7rem',
-                  borderRadius: '999px',
-                  backgroundColor: lvMeta.bg,
-                  color: lvMeta.fg,
-                  fontSize: '0.8rem',
-                  fontWeight: 800,
-                }}
-              >
-                Lv{simResult.level}：{simResult.label}
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                {simResult.isSpikeAlert && (
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.25rem',
+                      padding: '0.24rem 0.6rem',
+                      borderRadius: '999px',
+                      backgroundColor: '#7f1d1d',
+                      color: '#fef08a',
+                      fontSize: '0.75rem',
+                      fontWeight: 800,
+                    }}
+                  >
+                    <Flame size={13} />
+                    200人超スパイク警戒
+                  </span>
+                )}
+                <span
+                  style={{
+                    padding: '0.24rem 0.7rem',
+                    borderRadius: '999px',
+                    backgroundColor: lvMeta.bg,
+                    color: lvMeta.fg,
+                    fontSize: '0.8rem',
+                    fontWeight: 800,
+                  }}
+                >
+                  Lv{simResult.level}：{simResult.label}
+                </span>
+              </div>
             </div>
 
             <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
@@ -554,9 +693,9 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
                 <div style={{ fontSize: '0.66rem', color: 'var(--text-secondary)' }}>08:00〜11:30頃</div>
               </div>
               <div style={{ padding: '0.65rem', borderRadius: '8px', backgroundColor: 'var(--bg-primary)', border: '1px solid var(--border-color)' }}>
-                <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 700 }}>天候補正倍率</div>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 700 }}>気象×シフト倍率</div>
                 <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#2563eb', lineHeight: 1.2 }}>
-                  ×{simResult.weatherMultiplier.toFixed(2)}
+                  ×{(simResult.weatherMultiplier * simResult.shiftMultiplier).toFixed(2)}
                 </div>
                 <div style={{ fontSize: '0.66rem', color: 'var(--text-secondary)' }}>晴天基準 {simResult.baseCalendarClimbers}人</div>
               </div>
@@ -656,6 +795,7 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
                       }}
                     />
                     <Legend wrapperStyle={{ fontSize: '0.75rem' }} />
+                    <ReferenceLine y={200} stroke="#991b1b" strokeDasharray="3 3" />
                     <ReferenceLine y={180} stroke="#c84b31" strokeDasharray="4 3" />
                     <Bar dataKey="actual" name="実績入山数" fill="#94a3b8" opacity={0.65} />
                     <Line
@@ -670,7 +810,7 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
                 </ResponsiveContainer>
               </div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '0.35rem' }}>
-                ※ 棒をクリックすると当日の詳細画面へジャンプできます（赤点線＝180人 激混み境界）。
+                ※ 棒をクリックすると当日の詳細画面へジャンプできます（赤点線＝180人 激混み境界 / 濃赤点線＝200人 スパイク境界、R²={backtest.r2.toFixed(2)}）。
               </div>
             </>
           ) : (
@@ -692,23 +832,29 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', fontSize: '0.78rem' }}>
             <div>
               <div style={{ fontWeight: 800, color: 'var(--text-primary)', marginBottom: '0.35rem' }}>
-                1. カレンダー倍率（月・火・金＝1.00基準）
+                1. カレンダー並び倍率（月・火・金＝1.00基準・連休位置/動的お盆分解）
               </div>
               {(
                 [
-                  ['水・木（おすすめ）', modelParams.tierMult.midweek, '#0f766e'],
-                  ['月・火・金（平日）', modelParams.tierMult.weekday_edge, '#3b6e9c'],
-                  ['通常土日', modelParams.tierMult.weekend, '#d4822a'],
-                  ['3連休・お盆前後', modelParams.tierMult.long_weekend, '#e06b3e'],
-                  ['お盆コア（8/9〜15）', modelParams.tierMult.obon_core, '#c84b31'],
+                  ['平日（水・木）', modelParams.tierMult.midweek, '#0f766e'],
+                  ['平日（月・火・金）', modelParams.tierMult.weekday_edge, '#3b6e9c'],
+                  ['通常日曜（帰路減衰）', modelParams.tierMult.weekend_sun, '#475569'],
+                  ['3連休+ 最終日（帰路）', modelParams.tierMult.holiday_last, '#64748b'],
+                  ['通常土曜（前乗り）', modelParams.tierMult.weekend_sat, '#d4822a'],
+                  ['お盆後半（8/15〜16）', modelParams.tierMult.obon_late, '#d97706'],
+                  ['お盆・3連休 初日', (modelParams.tierMult.obon_day1 + modelParams.tierMult.holiday_day1) / 2, '#ea580c'],
+                  ['花ピーク土曜（6/25〜7/6）', modelParams.tierMult.flower_sat, '#e11d48'],
+                  ['お盆中日（第2波）', modelParams.tierMult.obon_wave2, '#dc2626'],
+                  ['3連休+ 2日目（中日）', modelParams.tierMult.holiday_core, '#b91c1c'],
+                  ['お盆 2〜3日目（第1波）', modelParams.tierMult.obon_peak, '#7f1d1d'],
                 ] as const
               ).map(([lbl, mult, col]) => (
-                <div key={lbl} style={{ display: 'grid', gridTemplateColumns: '126px 1fr 48px', alignItems: 'center', gap: '0.4rem', marginBottom: '0.25rem' }}>
-                  <span style={{ color: 'var(--text-secondary)', fontWeight: 700 }}>{lbl}</span>
-                  <div style={{ height: '10px', backgroundColor: 'var(--bg-primary)', borderRadius: '4px', overflow: 'hidden' }}>
-                    <div style={{ width: `${Math.min(100, (mult / 2.6) * 100)}%`, height: '100%', backgroundColor: col, borderRadius: '4px' }} />
+                <div key={lbl} style={{ display: 'grid', gridTemplateColumns: '148px 1fr 48px', alignItems: 'center', gap: '0.4rem', marginBottom: '0.22rem' }}>
+                  <span style={{ color: 'var(--text-secondary)', fontWeight: 700, fontSize: '0.73rem' }}>{lbl}</span>
+                  <div style={{ height: '9px', backgroundColor: 'var(--bg-primary)', borderRadius: '4px', overflow: 'hidden' }}>
+                    <div style={{ width: `${Math.min(100, (mult / 3.2) * 100)}%`, height: '100%', backgroundColor: col, borderRadius: '4px' }} />
                   </div>
-                  <strong style={{ color: col, textAlign: 'right' }}>×{mult.toFixed(2)}</strong>
+                  <strong style={{ color: col, textAlign: 'right', fontSize: '0.75rem' }}>×{mult.toFixed(2)}</strong>
                 </div>
               ))}
             </div>
@@ -750,8 +896,8 @@ export const CrowdForecastPanel: React.FC<CrowdForecastPanelProps> = ({
                 color: 'var(--text-primary)',
               }}
             >
-              <strong>💡 利尻島の実データ検証知見：</strong>
-              200人超の集中日は例外なく「①3連休・お盆」または「②6/25〜7/6の花ピーク」に発生。また離島は悪天候で来島自体が減るため、前日悪天候のリベンジ増は不採用としています。
+              <strong>💡 利尻島の実データ検証知見（2010〜2026年・1,266日）：</strong>
+              200人超えスパイクは離島の2泊3日構造により、①<strong>3連休以上の2日目（中日）</strong>、②<strong>山の日連動の動的お盆連休2〜3日目（飛び石平日含む）＋第2波</strong>、③<strong>花ピーク（6/25〜7/6）の土曜</strong>に規則的に集中します。さらに年次需要増（2010年代7千人→2025〜26年1.1万人）を年次スケールで正規化し、過去データ読込時でも最新水準のスパイクを捉えます。
             </div>
           </div>
         </div>
