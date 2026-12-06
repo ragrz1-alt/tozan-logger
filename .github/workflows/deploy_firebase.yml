@@ -15,6 +15,8 @@ on:
       - 'vite.config.ts'
       - 'tsconfig*.json'
       - 'firebase.json'
+      - 'firestore.rules'
+      - '.env'
       - 'scripts/generate_weather_cache.mjs'
   workflow_dispatch:  # 手動実行にも対応
 
@@ -47,7 +49,7 @@ jobs:
         # env:
         #   VITE_GEMINI_API_KEY: ${{ secrets.VITE_GEMINI_API_KEY }}
 
-      - name: Deploy to Firebase Hosting
-        run: npx -p firebase-tools firebase deploy --only hosting --non-interactive
+      - name: Deploy to Firebase Hosting & Firestore Rules
+        run: npx -p firebase-tools firebase deploy --only hosting,firestore:rules --non-interactive
         env:
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}

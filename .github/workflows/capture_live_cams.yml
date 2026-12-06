@@ -31,10 +31,12 @@ jobs:
     steps:
       - name: Check seasonal solar schedule (Fast nighttime skip)
         id: solar_check
+        env:
+          INPUT_FORCE: ${{ github.event.inputs.force }}
         run: |
           MONTH=$(TZ='Asia/Tokyo' date +'%-m')
           HOUR=$(TZ='Asia/Tokyo' date +'%-H')
-          FORCE="${{ github.event.inputs.force }}"
+          FORCE="$INPUT_FORCE"
           if [ "$MONTH" -ge 5 ] && [ "$MONTH" -le 8 ]; then
             START_H=3; END_H=21
           elif [ "$MONTH" -eq 3 ] || [ "$MONTH" -eq 4 ] || [ "$MONTH" -eq 9 ] || [ "$MONTH" -eq 10 ]; then
@@ -134,9 +136,11 @@ jobs:
 
       - name: Run live camera capture script (6 cameras + DVR backfill + seasonal solar guard)
         if: steps.solar_check.outputs.should_run == 'true'
+        env:
+          INPUT_FORCE: ${{ github.event.inputs.force }}
         run: |
           EXTRA_FLAGS="--debug"
-          if [ "${{ github.event.inputs.force }}" = "true" ]; then
+          if [ "$INPUT_FORCE" = "true" ]; then
             EXTRA_FLAGS="--debug --force"
           fi
           python scripts/capture_live_cams.py $EXTRA_FLAGS

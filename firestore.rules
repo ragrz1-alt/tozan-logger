@@ -2,16 +2,32 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // 利尻山 登山者カウンターのログデータ (counter_logs コレクション)
-    // テストモードの「30日間の有効期限切れ」をなくし、
-    // 関係者様へのダッシュボード公開(閲覧)および管理者様のデータ同期保存を無期限で許可します。
-    match /counter_logs/{docId} {
-      allow read, write: if true;
+    // Firebase Authentication で作成した管理者アカウントの UID のみ書き込みを許可します。
+    // ※ request.auth != null のみだと、公開 Web API キー経由で第三者が新規アカウント登録
+    //   (accounts:signUp) して書き込みできてしまうため、必ず管理者 UID を明示指定してください。
+    //
+    // 設定手順:
+    //   1. Firebase Console -> Authentication -> Sign-in method で「メール / パスワード」を有効化
+    //   2. Users タブで管理者アカウントを追加し、発行された UID をコピー
+    //   3. 下の 'REPLACE_WITH_ADMIN_UID' をコピーした UID に置き換えてデプロイ:
+    //      npx firebase-tools deploy --only firestore:rules
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.uid in [
+          'cEg70KC8KxM2JM2RFEkc1IvrPVj1'
+        ];
     }
 
-    // 必要に応じて全体も許可する場合は以下を有効化
+    // 利尻山 登山者カウンター・カメラAI解析データ (counter_logs コレクション)
+    // 閲覧はダッシュボード公開のため許可、書き込み・削除は管理者のみ許可
+    match /counter_logs/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // その他のコレクションはデフォルトですべて拒否
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 }

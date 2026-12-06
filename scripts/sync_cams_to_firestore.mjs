@@ -13,6 +13,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { initializeApp, getApps, getApp, deleteApp } from 'firebase/app';
+import { getAuth, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import {
   getFirestore,
   collection,
@@ -118,9 +119,44 @@ export async function fetchFirestoreAnalysisMap() {
     });
     return merged;
   } finally {
+    if (signedIn && auth) {
+      await signOut(auth).catch(() => {});
+    }
     await terminate(db).catch(() => {});
     await deleteApp(app).catch(() => {});
   }
+}
+
+/**
+ * ローカル専用ファイル (.env.development.local / .env.local) または環境変数から
+ * Firestore 書き込み用の管理者認証情報を読み込む（※公開リポジトリ上の .env からは絶対に読まない）
+ */
+async function loadAdminCredentials() {
+  const keys = ['FIREBASE_ADMIN_EMAIL', 'FIREBASE_ADMIN_PASSWORD'];
+  const envMap = {};
+  for (const k of keys) {
+    if (process.env[k]?.trim()) {
+      envMap[k] = process.env[k].trim();
+    }
+  }
+  for (const fileName of ['.env.development.local', '.env.local']) {
+    try {
+      const content = await fs.readFile(path.join(process.cwd(), fileName), 'utf-8');
+      for (const k of keys) {
+        if (envMap[k]) continue;
+        const m = content.match(new RegExp(`^${k}=(.*)$`, 'm'));
+        if (m && m[1].trim()) {
+          envMap[k] = m[1].trim().replace(/^["']|["']$/g, '');
+        }
+      }
+    } catch {
+      // ignore missing file
+    }
+  }
+  return {
+    email: envMap.FIREBASE_ADMIN_EMAIL || '',
+    password: envMap.FIREBASE_ADMIN_PASSWORD || '',
+  };
 }
 
 export async function syncCamsToFirestore(options = {}) {
@@ -148,8 +184,22 @@ export async function syncCamsToFirestore(options = {}) {
 
   const app = !getApps().length ? initializeApp(config) : getApp();
   const db = getFirestore(app);
+  let auth = null;
+  let signedIn = false;
 
   try {
+    if (!dryRun) {
+      const creds = await loadAdminCredentials();
+      if (creds.email && creds.password) {
+        auth = getAuth(app);
+        await signInWithEmailAndPassword(auth, creds.email, creds.password);
+        signedIn = true;
+      } else {
+        console.warn(
+          '⚠️ FIREBASE_ADMIN_EMAIL / FIREBASE_ADMIN_PASSWORD が未設定です。Firestore ルールで書き込みが管理者限定の場合、同期に失敗します（.env.development.local に設定してください）。'
+        );
+      }
+    }
     const q = query(
       collection(db, COLLECTION_NAME),
       where(documentId(), '>=', 'camera_ai_'),
@@ -218,6 +268,9 @@ export async function syncCamsToFirestore(options = {}) {
 
     return { updatedMonths, totalDays: mergedTotalDays };
   } finally {
+    if (signedIn && auth) {
+      await signOut(auth).catch(() => {});
+    }
     await terminate(db).catch(() => {});
     await deleteApp(app).catch(() => {});
   }

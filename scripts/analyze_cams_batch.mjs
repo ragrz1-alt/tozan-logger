@@ -2,16 +2,20 @@
  * 利尻山ライブカメラ 全日・全方位一括AI解析スクリプト（Node / ローカル実行用）
  *
  * 仕様ソース: src/utils/cameraPromptSpec.json（UIクライアントと完全共通）
- * モデル優先順位: gemini-4-hydrogen -> 3.5-flash-lite -> 3.1-flash-lite -> 2.5-flash-lite
+ * モデル優先順位: gemini-4-hydrogen -> gemini-3.8-flash (高精度2段構成・Lite系は自動フォールバック不使用)
  *
  * 使い方:
  *   node scripts/analyze_cams_batch.mjs --dry-run
+ *   node scripts/analyze_cams_batch.mjs --free --sync --push
  *   node scripts/analyze_cams_batch.mjs --force --from 2026-08-01 --to 2026-08-01
  *   node scripts/analyze_cams_batch.mjs --force --from 2026-07-28 --to 2026-09-30 --sync --push
  *
  * オプション:
  *   --dry-run            APIを呼ばずに対象日数・時間帯チャンク数・画像数を確認
+ *   --free               無料枠プロジェクトキー専用モード（月間$8.50予算停止を解除・$0記録・RPM保護ウェイト）
  *   --force              既に analysis_results.json にある日付も上書き再解析
+ *   --recheck-overcast   既存の解析結果のうち「曇天(cloud_cover>=6)かつsummit_visible=true」を含む時間帯だけ見本比較でピンポイント再解析
+ *   --recheck-old        既存の解析結果のうち旧スキーマ（mountain_weather/cloud_pattern未付与）の日付だけ全スロット再解析
  *   --clear              既存結果をバックアップ後、全件初期化して最初から解析
  *   --from YYYY-MM-DD    開始日フィルタ
  *   --to YYYY-MM-DD      終了日フィルタ
@@ -30,6 +34,7 @@ import {
   getMonthlyUsageState,
   getThinkingConfigForModel,
   isBudgetExceededError,
+  isFreeTierMode,
   loadGeminiApiKey,
   recordGeminiUsage,
 } from './ai_budget_guard.mjs';
@@ -43,10 +48,80 @@ const SPEC_FILE = path.join(process.cwd(), 'src', 'utils', 'cameraPromptSpec.jso
 
 const FALLBACK_MODELS = [
   'gemini-4-hydrogen',
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
-  'gemini-2.5-flash-lite',
+  'gemini-3.8-flash',
 ];
+
+const REQUEST_TIMEOUT_MS = 45000;
+
+function formatErrorBrief(err) {
+  const raw = String(err?.message || err || '');
+  try {
+    const parsed = JSON.parse(raw);
+    const e = parsed?.error || parsed;
+    if (e?.message) {
+      const details = Array.isArray(e.details) ? e.details : [];
+      const quotaDetail = details.find(d => Array.isArray(d?.violations))?.violations?.[0];
+      const retryDetail = details.find(d => d?.retryDelay)?.retryDelay;
+      const extra = [
+        quotaDetail?.quotaId ? `quota=${quotaDetail.quotaId}` : '',
+        quotaDetail?.quotaValue ? `limit=${quotaDetail.quotaValue}` : '',
+        retryDetail ? `retry=${retryDetail}` : '',
+      ].filter(Boolean).join(', ');
+      const head = `${e.code || ''} ${e.status || ''}`.trim();
+      const firstLine = String(e.message).split('\n')[0].slice(0, 140);
+      return extra ? `${head} [${extra}]: ${firstLine}` : `${head}: ${firstLine}`;
+    }
+  } catch {
+    // not raw JSON
+  }
+  return raw.slice(0, 260);
+}
+
+function parseRetryDelayMs(rawMsg) {
+  const m1 = rawMsg.match(/retry in\s+([0-9]+(?:\.[0-9]+)?)s/i);
+  const m2 = rawMsg.match(/"retryDelay"\s*:\s*"([0-9]+(?:\.[0-9]+)?)s"/i);
+  const sec = m1 ? Number(m1[1]) : m2 ? Number(m2[1]) : NaN;
+  if (Number.isFinite(sec) && sec > 0) {
+    return Math.min(Math.max(Math.ceil(sec) + 2, 8), 45) * 1000;
+  }
+  return 15000;
+}
+
+function classifyRetryableError(err) {
+  const raw = String(err?.message || err || '');
+  const msg = raw.toLowerCase();
+
+  if (msg.includes('404') || msg.includes('not found')) {
+    return { action: 'switch_model', waitMs: 0 };
+  }
+
+  if (msg.includes('429') || msg.includes('resource_exhausted') || msg.includes('quota')) {
+    if (msg.includes('perday') || msg.includes('per_day') || msg.includes('daily')) {
+      return { action: 'switch_model', waitMs: 0 };
+    }
+    // 分次(RPM/TPM)制限の場合は指定秒数待ってから同一モデルで粘る
+    return { action: 'retry_then_switch', waitMs: parseRetryDelayMs(raw) };
+  }
+
+  const isTransient =
+    msg.includes('500') ||
+    msg.includes('502') ||
+    msg.includes('503') ||
+    msg.includes('504') ||
+    msg.includes('high demand') ||
+    msg.includes('unavailable') ||
+    msg.includes('fetch failed') ||
+    msg.includes('network') ||
+    msg.includes('timeout') ||
+    msg.includes('aborted') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout') ||
+    msg.includes('eai_again') ||
+    msg.includes('und_err');
+  return isTransient
+    ? { action: 'retry_then_switch', waitMs: 5000 }
+    : { action: 'fatal', waitMs: 0 };
+}
 
 function getArgValue(args, flag) {
   const idx = args.indexOf(flag);
@@ -210,86 +285,123 @@ async function collectDateImages(dateStr, history, locations) {
   return items;
 }
 
+async function loadReferenceImagesMap(locations) {
+  const refMap = new Map();
+  for (const loc of locations || []) {
+    if (!loc.referenceImage) continue;
+    const cleanRel = String(loc.referenceImage).replace(/^\/+/, '').replace(/^cams\//, '');
+    const fullPath = path.join(CAMS_DIR, cleanRel);
+    try {
+      const b64 = (await fs.readFile(fullPath)).toString('base64');
+      refMap.set(loc.id, b64);
+    } catch {
+      // reference image not found; fallback to target image only
+    }
+  }
+  return refMap;
+}
+
 async function analyzeHourSlotChunk({
   ai,
   spec,
+  refMap,
   dateStr,
   seasonMode,
   hourSlot,
   slotImages,
   modelChain,
   mediaResolution,
+  freeTier,
 }) {
   const seasonLabel =
     seasonMode === 'winter_bc'
       ? '冬山・バックカントリー期（11〜4月：山頂露出に加え、中腹1,000mオープンバーンや森林限界500mの視界高度・積雪ラインを重視）'
       : '夏山・登山観光期（5〜10月：全天雲量・雲底高度と1,721m山頂ピーク露出、高曇り含む山の天候・視界を重視）';
 
+  const hasAnyRef = slotImages.some(img => refMap?.has(img.loc.id));
   const parts = [
     {
-      text: `対象日時: ${dateStr} ${hourSlot}:00頃（${seasonLabel}）\n同一時刻の全方位ライブカメラ画像（${slotImages.length}地点）を比較し、空の雲量と山の視界を切り分けて各 fileName ごとにJSON配列で返してください。`,
+      text: hasAnyRef
+        ? `対象日時: ${dateStr} ${hourSlot}:00頃（${seasonLabel}）\n各地点ごとに【快晴見本（1,721m山頂ピーク基準）】と【今回の判定対象】の2枚を並べて提示します。見本の1,721m最高峰ピークと直接比較し、各 fileName ごとにJSON配列で判定結果を返してください（見本画像は出力に含めないこと）。`
+        : `対象日時: ${dateStr} ${hourSlot}:00頃（${seasonLabel}）\n同一時刻の全方位ライブカメラ画像（${slotImages.length}地点）を比較し、空の雲量と山の視界を切り分けて各 fileName ごとにJSON配列で返してください。`,
     },
   ];
 
   for (const img of slotImages) {
+    const refB64 = refMap?.get(img.loc.id);
+    if (refB64) {
+      parts.push({ text: `--- ${img.loc.name} (${img.loc.id}) 【快晴見本（1,721m山頂ピーク基準）】 ---` });
+      parts.push({ inlineData: { mimeType: 'image/jpeg', data: refB64 } });
+    }
     const b64 = (await fs.readFile(img.fullPath)).toString('base64');
-    parts.push({ text: `ファイル名: ${img.fileName}（${img.loc.name}）` });
+    parts.push({
+      text: refB64
+        ? `--- ${img.loc.name} (${img.loc.id}) 【今回の判定対象】ファイル名: ${img.fileName} ---`
+        : `ファイル名: ${img.fileName}（${img.loc.name}）`,
+    });
     parts.push({ inlineData: { mimeType: 'image/jpeg', data: b64 } });
   }
 
   let lastErr = null;
   for (const modelName of modelChain) {
-    try {
-      await assertWithinMonthlyBudget();
-      const thinkingConfig = getThinkingConfigForModel(modelName, 'camera');
-      const isGemini4 = modelName.startsWith('gemini-4');
+    const maxAttempts = 2;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await assertWithinMonthlyBudget({ freeTier });
+        const thinkingConfig = getThinkingConfigForModel(modelName, 'camera');
+        const isGemini4 = modelName.startsWith('gemini-4');
 
-      const response = await ai.models.generateContent({
-        model: modelName,
-        contents: [{ role: 'user', parts }],
-        config: {
-          systemInstruction: spec.systemPrompt,
-          responseMimeType: 'application/json',
-          maxOutputTokens: 8192,
-          temperature: 0.1,
-          ...(thinkingConfig ? { thinkingConfig } : {}),
-          ...(isGemini4 ? { mediaResolution } : {}),
-          responseSchema: spec.responseSchema,
-        },
-      });
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: [{ role: 'user', parts }],
+          config: {
+            systemInstruction: spec.systemPrompt,
+            responseMimeType: 'application/json',
+            maxOutputTokens: 8192,
+            temperature: 0.1,
+            abortSignal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            ...(thinkingConfig ? { thinkingConfig } : {}),
+            ...(isGemini4 ? { mediaResolution } : {}),
+            responseSchema: spec.responseSchema,
+          },
+        });
 
-      const usageMeta = response.usageMetadata;
-      const budgetRec = await recordGeminiUsage(modelName, usageMeta);
-      const cleanText = (response.text || '').replace(/```json|```/g, '').trim();
-      if (!cleanText) {
-        throw new Error('AIから有効なレスポンスが返りませんでした');
-      }
+        const usageMeta = response.usageMetadata;
+        const budgetRec = await recordGeminiUsage(modelName, usageMeta, { freeTier });
+        const cleanText = (response.text || '').replace(/```json|```/g, '').trim();
+        if (!cleanText) {
+          throw new Error('AIから有効なレスポンスが返りませんでした');
+        }
 
-      const parsed = JSON.parse(cleanText);
-      return {
-        items: parsed.map(normalizeImageAnalysis),
-        usedModel: modelName,
-        usageMeta,
-        requestCostUsd: budgetRec.requestCostUsd,
-        monthlyTotalUsd: budgetRec.state.estimatedCostUsd,
-      };
-    } catch (err) {
-      if (isBudgetExceededError(err)) {
+        const parsed = JSON.parse(cleanText);
+        return {
+          items: parsed.map(normalizeImageAnalysis),
+          usedModel: modelName,
+          usageMeta,
+          requestCostUsd: budgetRec.requestCostUsd,
+          monthlyTotalUsd: budgetRec.state.estimatedCostUsd,
+        };
+      } catch (err) {
+        if (isBudgetExceededError(err)) {
+          throw err;
+        }
+        lastErr = err;
+        const brief = formatErrorBrief(err);
+        const { action, waitMs } = classifyRetryableError(err);
+        if (action === 'retry_then_switch' && attempt < maxAttempts) {
+          const totalWaitMs = waitMs > 5000 ? Math.min(waitMs, 15000) : 3000;
+          console.warn(
+            `  ⚠️ [${hourSlot}時] ${modelName} 一時制限/障害 (${attempt}/${maxAttempts}: ${brief}) -> ${Math.round(totalWaitMs / 1000)}秒待機して同一モデル再試行`
+          );
+          await new Promise(r => setTimeout(r, totalWaitMs));
+          continue;
+        }
+        if (action !== 'fatal') {
+          console.warn(`  ⚠️ [${hourSlot}時] ${modelName} 利用不可 (${brief}) -> 次モデルへ`);
+          break;
+        }
         throw err;
       }
-      lastErr = err;
-      const msg = String(err?.message || err);
-      const retryable =
-        msg.includes('429') ||
-        msg.includes('503') ||
-        msg.includes('404') ||
-        msg.includes('RESOURCE_EXHAUSTED') ||
-        msg.includes('quota');
-      if (retryable) {
-        console.warn(`  ⚠️ [${hourSlot}時] ${modelName} 利用不可/制限 (${msg.slice(0, 90)}) -> 次モデルへ`);
-        continue;
-      }
-      throw err;
     }
   }
 
@@ -342,9 +454,12 @@ async function main() {
   const args = process.argv.slice(2);
   const isForce = args.includes('--force');
   const isClear = args.includes('--clear');
+  const isRecheckOvercast = args.includes('--recheck-overcast');
+  const isRecheckOld = args.includes('--recheck-old');
   const isDryRun = args.includes('--dry-run');
   const isSync = args.includes('--sync');
   const isPush = args.includes('--push');
+  const freeTier = await isFreeTierMode({ freeTier: args.includes('--free') ? true : undefined });
   const fromDate = getArgValue(args, '--from');
   const toDate = getArgValue(args, '--to');
   const preferredModel = getArgValue(args, '--model') || 'gemini-4-hydrogen';
@@ -352,6 +467,7 @@ async function main() {
   const mediaResolution = resArg === 'medium' ? 'MEDIA_RESOLUTION_MEDIUM' : 'MEDIA_RESOLUTION_HIGH';
 
   const spec = await loadPromptSpec();
+  const refMap = await loadReferenceImagesMap(spec.locations);
   const history = await loadHistoryJson();
   const modelChain = [preferredModel, ...FALLBACK_MODELS.filter(m => m !== preferredModel)];
 
@@ -405,13 +521,33 @@ async function main() {
     const imgs = await collectDateImages(dateStr, history, spec.locations);
     if (imgs.length === 0) continue;
 
-    const alreadyDone = results[dateStr] && results[dateStr].some(r => r.status === 'ok');
-    if (alreadyDone && !isForce && !isClear) continue;
+    const existingList = Array.isArray(results[dateStr]) ? results[dateStr] : [];
+    const alreadyDone = existingList.some(r => r.status === 'ok');
+    const isOldSchema =
+      alreadyDone && !existingList.some(r => r.mountain_weather !== undefined || r.cloud_pattern !== undefined);
+
+    let allowedSlots = null; // null = 全スロット対象
+    if (isRecheckOvercast) {
+      if (!alreadyDone) continue;
+      allowedSlots = new Set();
+      for (const r of existingList) {
+        if (r.status === 'ok' && r.summit_visible === true && typeof r.cloud_cover === 'number' && r.cloud_cover >= 6) {
+          const hr = String(r.fileName || '').slice(0, 2);
+          if (/^\d{2}$/.test(hr)) allowedSlots.add(hr);
+        }
+      }
+      if (allowedSlots.size === 0) continue;
+    } else if (isRecheckOld) {
+      if (!isOldSchema) continue;
+    } else if (alreadyDone && !isForce && !isClear) {
+      continue;
+    }
 
     const slotMap = new Map();
     let validCount = 0;
     let corruptCount = 0;
     for (const item of imgs) {
+      if (allowedSlots && !allowedSlots.has(item.hourSlot)) continue;
       if (item.sizeBytes < 3000) {
         corruptCount++;
         continue;
@@ -422,13 +558,16 @@ async function main() {
       slotMap.set(item.hourSlot, arr);
     }
 
+    if (slotMap.size === 0) continue;
+
     pendingPlans.push({
       dateStr,
-      imgs,
+      imgs: allowedSlots ? imgs.filter(it => allowedSlots.has(it.hourSlot)) : imgs,
       slotMap,
       validCount,
       corruptCount,
       slotCount: slotMap.size,
+      isPartialSlotUpdate: Boolean(allowedSlots),
     });
   }
 
@@ -438,12 +577,24 @@ async function main() {
   const totalRequests = pendingPlans.reduce((acc, p) => acc + p.slotCount, 0);
   const currentUsage = await getMonthlyUsageState();
 
+  const modeLabel = isClear
+    ? '全クリア再解析'
+    : isRecheckOvercast
+      ? '曇天山頂見えピンポイント再判定 (--recheck-overcast)'
+      : isRecheckOld
+        ? '旧スキーマ日のみ再解析 (--recheck-old)'
+        : isForce
+          ? '上書き再解析 (--force)'
+          : '未解析のみ';
+
   console.log('====================================================');
   console.log('📷 利尻山ライブカメラ AI一括解析サマリー');
   console.log(`  モデル優先順   : ${modelChain.join(' -> ')}`);
-  console.log(`  画像解像度     : ${mediaResolution} (Gemini 4思考: low)`);
+  console.log(`  課金モード     : ${freeTier ? '無料枠モード (Free Tier / $0記録・RPM保護ウェイト)' : '通常モード (予算上限ガード有効)'}`);
+  console.log(`  快晴見本比較   : ${refMap.size} 地点 (${Array.from(refMap.keys()).join(', ') || 'なし'})`);
+  console.log(`  画像解像度     : ${mediaResolution} (Gemini 4 / 3.8思考: low)`);
   console.log(`  期間フィルタ   : ${fromDate || '最古'} 〜 ${toDate || '最新'}`);
-  console.log(`  モード         : ${isClear ? '全クリア再解析' : isForce ? '上書き再解析(--force)' : '未解析のみ'}`);
+  console.log(`  モード         : ${modeLabel}`);
   console.log(`  解析対象日数   : ${totalDates} 日`);
   console.log(`  有効画像枚数   : ${totalImages} 枚（破損/暗転除外: ${totalCorrupt} 枚）`);
   console.log(`  APIリクエスト  : ${totalRequests} 回（時間帯別・全方位比較チャンク）`);
@@ -465,7 +616,7 @@ async function main() {
     return;
   }
 
-  if (isForce && !isClear) {
+  if ((isForce || isRecheckOvercast || isRecheckOld) && !isClear) {
     try {
       const existingRaw = await fs.readFile(RESULTS_FILE, 'utf-8');
       await fs.writeFile(BACKUP_FILE, existingRaw, 'utf-8');
@@ -476,12 +627,13 @@ async function main() {
   }
 
   const apiKey = await loadGeminiApiKey();
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: REQUEST_TIMEOUT_MS } });
 
   let runInputTokens = 0;
   let runOutputTokens = 0;
   let runThoughtsTokens = 0;
   let runCostUsd = 0;
+  const failedDates = [];
 
   for (let i = 0; i < pendingPlans.length; i++) {
     const plan = pendingPlans[i];
@@ -518,14 +670,26 @@ async function main() {
         const res = await analyzeHourSlotChunk({
           ai,
           spec,
+          refMap,
           dateStr: plan.dateStr,
           seasonMode,
           hourSlot: slot,
           slotImages,
           modelChain,
           mediaResolution,
+          freeTier,
         });
         dateResults.push(...res.items);
+
+        // 部分スロット再判定時は、成功したスロットごとに既存レコードへ即マージしておく（途中中断耐性）
+        if (plan.isPartialSlotUpdate) {
+          const prev = Array.isArray(results[plan.dateStr]) ? results[plan.dateStr] : [];
+          const replacedNames = new Set(res.items.map(it => it.fileName));
+          const merged = [...prev.filter(it => !replacedNames.has(it.fileName)), ...res.items].sort((a, b) =>
+            String(a.fileName || '').localeCompare(String(b.fileName || ''))
+          );
+          results[plan.dateStr] = merged;
+        }
 
         const inTok = res.usageMeta?.promptTokenCount || 0;
         const outTok = res.usageMeta?.candidatesTokenCount || 0;
@@ -540,7 +704,7 @@ async function main() {
         );
 
         if (s + 1 < sortedSlots.length) {
-          await new Promise(r => setTimeout(r, 400));
+          await new Promise(r => setTimeout(r, freeTier ? 4500 : 400));
         }
       } catch (err) {
         if (isBudgetExceededError(err)) {
@@ -557,16 +721,28 @@ async function main() {
     }
 
     if (!failed && dateResults.length > 0) {
-      results[plan.dateStr] = dateResults;
+      if (!plan.isPartialSlotUpdate) {
+        results[plan.dateStr] = dateResults;
+      }
       await fs.writeFile(RESULTS_FILE, JSON.stringify(results, null, 2), 'utf-8');
+    } else if (failed) {
+      if (plan.isPartialSlotUpdate) {
+        await fs.writeFile(RESULTS_FILE, JSON.stringify(results, null, 2), 'utf-8');
+      }
+      failedDates.push(plan.dateStr);
     }
 
     if (i + 1 < pendingPlans.length) {
-      await new Promise(r => setTimeout(r, 800));
+      await new Promise(r => setTimeout(r, freeTier ? 5000 : 800));
     }
   }
 
-  console.log('\n🎉 すべての対象日の解析と保存が完了しました！');
+  if (failedDates.length > 0) {
+    console.warn(`\n⚠️ 一部の日付がエラーで完了できませんでした (${failedDates.length}/${totalDates}日): ${failedDates.join(', ')}`);
+    process.exitCode = 1;
+  } else {
+    console.log('\n🎉 すべての対象日の解析と保存が完了しました！');
+  }
   console.log(
     `📊 今回実行コスト概算: $${runCostUsd.toFixed(4)} (入力:${runInputTokens.toLocaleString()}tok / 出力:${runOutputTokens.toLocaleString()}tok / 思考:${runThoughtsTokens.toLocaleString()}tok)`
   );

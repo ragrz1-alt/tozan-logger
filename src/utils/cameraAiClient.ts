@@ -27,6 +27,7 @@ export interface CameraLocationDef {
   bcSlopeName: string;
   color: string;
   isCore: boolean;
+  referenceImage?: string;
   viewGuide?: string;
 }
 
@@ -35,8 +36,7 @@ export const CAMERA_LOCATIONS: CameraLocationDef[] =
 
 export const CAMERA_MODELS = [
   { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (推奨: 高精度・思考Low省コスト)' },
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite (超低コスト大量処理用)' },
-  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite (予備: 軽量)' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (無料枠安定・高精度)' },
   { id: 'gemini-3.7-flash', label: 'Gemini 3.7 Flash (予備)' },
 ];
 
@@ -245,6 +245,26 @@ export function normalizeImageAnalysis(raw: ImageAnalysis): ImageAnalysis {
 }
 
 const LOCATION_BY_ID = new Map(CAMERA_LOCATIONS.map(loc => [loc.id, loc]));
+const REFERENCE_IMAGE_CACHE = new Map<string, { data: string; mimeType: string } | null>();
+
+async function getReferenceImageForCamera(
+  camId: CameraId
+): Promise<{ data: string; mimeType: string } | null> {
+  if (REFERENCE_IMAGE_CACHE.has(camId)) {
+    return REFERENCE_IMAGE_CACHE.get(camId) ?? null;
+  }
+  const loc = LOCATION_BY_ID.get(camId);
+  if (!loc?.referenceImage) {
+    REFERENCE_IMAGE_CACHE.set(camId, null);
+    return null;
+  }
+  const fetched = await fetchCamImageAsBase64(loc.referenceImage);
+  const value = !fetched.isMissing && fetched.data
+    ? { data: fetched.data, mimeType: fetched.mimeType || 'image/jpeg' }
+    : null;
+  REFERENCE_IMAGE_CACHE.set(camId, value);
+  return value;
+}
 
 async function analyzeImageChunk(
   targetDate: string,
@@ -260,16 +280,34 @@ async function analyzeImageChunk(
       ? '冬山・バックカントリー期（11〜4月：山頂露出に加え、中腹1,000mオープンバーンや森林限界500mの視界高度・積雪ラインを重視）'
       : '夏山・登山観光期（5〜10月：全天雲量・雲底高度と1,721m山頂ピーク露出、高曇り含む山の天候・視界を重視）';
 
+  const resolvedRefs = await Promise.all(
+    chunkImages.map(async img => {
+      const camId = img.fileName.replace(/^\d{2}_/, '').replace(/\.[^.]+$/, '') as CameraId;
+      return { camId, ref: await getReferenceImageForCamera(camId) };
+    })
+  );
+  const hasAnyRef = resolvedRefs.some(x => x.ref !== null);
+
   const parts: Array<Record<string, unknown>> = [
     {
-      text: `対象日時: ${targetDate} ${hourSlot}:00頃（${seasonLabel}）\n同一時刻の全方位ライブカメラ画像（${chunkImages.length}地点）を比較し、空の雲量と山の視界を切り分けて各 fileName ごとにJSON配列で返してください。`,
+      text: hasAnyRef
+        ? `対象日時: ${targetDate} ${hourSlot}:00頃（${seasonLabel}）\n各地点ごとに【快晴見本（1,721m山頂ピーク基準）】と【今回の判定対象】の2枚を並べて提示します。見本の1,721m最高峰ピークと直接比較し、各 fileName ごとにJSON配列で判定結果を返してください（見本画像は出力に含めないこと）。`
+        : `対象日時: ${targetDate} ${hourSlot}:00頃（${seasonLabel}）\n同一時刻の全方位ライブカメラ画像（${chunkImages.length}地点）を比較し、空の雲量と山の視界を切り分けて各 fileName ごとにJSON配列で返してください。`,
     },
   ];
-  for (const img of chunkImages) {
-    const camId = img.fileName.replace(/^\d{2}_/, '').replace(/\.[^.]+$/, '') as CameraId;
+  for (let i = 0; i < chunkImages.length; i++) {
+    const img = chunkImages[i];
+    const { camId, ref } = resolvedRefs[i];
     const loc = LOCATION_BY_ID.get(camId);
-    const label = loc ? `${img.fileName}（${loc.name}）` : img.fileName;
-    parts.push({ text: `ファイル名: ${label}` });
+    const locLabel = loc ? `${loc.name} (${loc.id})` : camId;
+    if (ref) {
+      parts.push({ text: `--- ${locLabel} 【快晴見本（1,721m山頂ピーク基準）】 ---` });
+      parts.push({ inlineData: { mimeType: ref.mimeType, data: ref.data } });
+      parts.push({ text: `--- ${locLabel} 【今回の判定対象】ファイル名: ${img.fileName} ---` });
+    } else {
+      const label = loc ? `${img.fileName}（${loc.name}）` : img.fileName;
+      parts.push({ text: `ファイル名: ${label}` });
+    }
     parts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });
   }
 
@@ -287,10 +325,13 @@ async function analyzeImageChunk(
       const isGemini4 = modelName.startsWith('gemini-4');
 
       const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
           body: JSON.stringify({
             systemInstruction: {
               parts: [{ text: STRICT_SYSTEM_PROMPT }],

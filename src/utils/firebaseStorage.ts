@@ -49,16 +49,28 @@ const stableStringify = (obj: any): string => {
   return res;
 };
 
-const getDB = (): Firestore | null => {
+export const getFirebaseApp = () => {
   if (!isFirebaseConfigured()) {
     return null;
   }
   try {
     const config = getFirebaseConfig();
-    const app = !getApps().length ? initializeApp(config) : getApp();
-    return getFirestore(app);
+    return !getApps().length ? initializeApp(config) : getApp();
   } catch (error) {
     console.error('Firebase initialization failed:', error);
+    return null;
+  }
+};
+
+const getDB = (): Firestore | null => {
+  const app = getFirebaseApp();
+  if (!app) {
+    return null;
+  }
+  try {
+    return getFirestore(app);
+  } catch (error) {
+    console.error('Firestore initialization failed:', error);
     return null;
   }
 };

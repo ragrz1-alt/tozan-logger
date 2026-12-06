@@ -4,7 +4,9 @@ import {
   AI_USAGE_UPDATED_EVENT,
   getMonthlyBudgetLimitUsd,
   getMonthlyUsageState,
+  isFreeTierMode,
   resolveGeminiApiKey,
+  setFreeTierMode,
   setSessionGeminiApiKey,
   type MonthlyAiUsageState,
 } from '../utils/aiBudgetGuard';
@@ -16,17 +18,19 @@ interface AiBudgetStatusBarProps {
 export const AiBudgetStatusBar: React.FC<AiBudgetStatusBarProps> = ({ compact = false }) => {
   const [usage, setUsage] = useState<MonthlyAiUsageState>(() => getMonthlyUsageState());
   const [keyInfo, setKeyInfo] = useState(() => resolveGeminiApiKey());
+  const [freeTier, setFreeTier] = useState(() => isFreeTierMode());
   const [showKeyInput, setShowKeyInput] = useState(() => resolveGeminiApiKey().source === 'none');
   const [draftKey, setDraftKey] = useState('');
 
   const limitUsd = getMonthlyBudgetLimitUsd();
-  const ratio = Math.min(100, Math.round((usage.estimatedCostUsd / limitUsd) * 100));
-  const isBlocked = usage.estimatedCostUsd >= limitUsd;
-  const isWarning = !isBlocked && ratio >= 80;
+  const ratio = freeTier ? 0 : Math.min(100, Math.round((usage.estimatedCostUsd / limitUsd) * 100));
+  const isBlocked = !freeTier && usage.estimatedCostUsd >= limitUsd;
+  const isWarning = !freeTier && !isBlocked && ratio >= 80;
 
   useEffect(() => {
     const sync = () => {
       setUsage(getMonthlyUsageState());
+      setFreeTier(isFreeTierMode());
       const nextKeyInfo = resolveGeminiApiKey();
       setKeyInfo(nextKeyInfo);
       if (nextKeyInfo.source === 'none') {
@@ -86,13 +90,39 @@ export const AiBudgetStatusBar: React.FC<AiBudgetStatusBarProps> = ({ compact = 
             <ShieldCheck size={15} style={{ color: '#10b981' }} />
           )}
           <span>
-            今月 ({usage.yearMonth}) AI推定利用額:{' '}
-            <strong style={{ color: barColor }}>${usage.estimatedCostUsd.toFixed(4)}</strong> / 安全上限{' '}
-            <strong>${limitUsd.toFixed(2)}</strong>（特典$10枠保護・{usage.requestCount}回）
+            {freeTier ? (
+              <>
+                今月 ({usage.yearMonth}) <strong style={{ color: '#059669' }}>無料枠モード (Free Tier / $0運用)</strong>
+                {' '}・{usage.requestCount}回
+              </>
+            ) : (
+              <>
+                今月 ({usage.yearMonth}) AI推定利用額:{' '}
+                <strong style={{ color: barColor }}>${usage.estimatedCostUsd.toFixed(4)}</strong> / 安全上限{' '}
+                <strong>${limitUsd.toFixed(2)}</strong>（特典$10枠保護・{usage.requestCount}回）
+              </>
+            )}
           </span>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setFreeTierMode(!freeTier)}
+            title="Billing未設定の無料専用プロジェクトキーを使う場合はONにしてください"
+            style={{
+              padding: '0.14rem 0.5rem',
+              borderRadius: '999px',
+              border: `1px solid ${freeTier ? 'rgba(16, 185, 129, 0.5)' : 'var(--border-color, #cbd5e1)'}`,
+              backgroundColor: freeTier ? 'rgba(16, 185, 129, 0.14)' : 'transparent',
+              color: freeTier ? '#059669' : 'var(--text-secondary)',
+              cursor: 'pointer',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+            }}
+          >
+            {freeTier ? '無料枠($0): ON' : '無料枠($0): OFF'}
+          </button>
           <span
             style={{
               padding: '0.12rem 0.5rem',

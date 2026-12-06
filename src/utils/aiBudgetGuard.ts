@@ -7,6 +7,7 @@ export const DEFAULT_MONTHLY_BUDGET_USD = 8.5;
 
 const SESSION_API_KEY_STORAGE = 'tozan_session_gemini_api_key_v1';
 const MONTHLY_USAGE_STORAGE = 'tozan_ai_monthly_usage_v1';
+const FREE_TIER_STORAGE = 'tozan_ai_free_tier_v1';
 export const AI_USAGE_UPDATED_EVENT = 'tozan-ai-usage-updated';
 
 export interface ModelPricing {
@@ -20,6 +21,7 @@ const MODEL_PRICING_MAP: Record<string, ModelPricing> = {
   'gemini-4-hydrogen': { inputPer1M: 1.5, cachedInputPer1M: 0.075, outputPer1M: 7.5 },
   'gemini-4-argon': { inputPer1M: 3.0, cachedInputPer1M: 0.3, outputPer1M: 15.0 },
   'gemini-4-carbon': { inputPer1M: 5.0, cachedInputPer1M: 0.5, outputPer1M: 25.0 },
+  'gemini-3.8-flash': { inputPer1M: 0.75, cachedInputPer1M: 0.075, outputPer1M: 3.75 },
   'gemini-3.7-flash': { inputPer1M: 0.5, cachedInputPer1M: 0.05, outputPer1M: 3.0 },
   'gemini-3.6-flash': { inputPer1M: 0.5, cachedInputPer1M: 0.05, outputPer1M: 3.0 },
   'gemini-3.5-flash': { inputPer1M: 0.3, cachedInputPer1M: 0.03, outputPer1M: 2.5 },
@@ -79,6 +81,27 @@ export function getMonthlyBudgetLimitUsd(): number {
   return DEFAULT_MONTHLY_BUDGET_USD;
 }
 
+export function isFreeTierMode(): boolean {
+  try {
+    const stored = localStorage.getItem(FREE_TIER_STORAGE);
+    if (stored === 'true') return true;
+    if (stored === 'false') return false;
+  } catch {
+    // localStorage unavailable
+  }
+  const envVal = (import.meta.env.VITE_GEMINI_FREE_TIER || '').trim().toLowerCase();
+  return envVal === 'true' || envVal === '1';
+}
+
+export function setFreeTierMode(enabled: boolean): void {
+  try {
+    localStorage.setItem(FREE_TIER_STORAGE, enabled ? 'true' : 'false');
+    window.dispatchEvent(new Event(AI_USAGE_UPDATED_EVENT));
+  } catch {
+    // localStorage unavailable
+  }
+}
+
 export function getSessionGeminiApiKey(): string {
   try {
     return (sessionStorage.getItem(SESSION_API_KEY_STORAGE) || '').trim();
@@ -124,7 +147,7 @@ export function getThinkingConfigForModel(
   modelName: string,
   purpose: 'report' | 'camera'
 ): { thinkingLevel: 'low' | 'medium' } | undefined {
-  if (!modelName.startsWith('gemini-4')) {
+  if (!modelName.startsWith('gemini-4') && !modelName.startsWith('gemini-3.8')) {
     return undefined;
   }
   return {
@@ -205,6 +228,7 @@ export function getMonthlyUsageState(): MonthlyAiUsageState {
 }
 
 export function assertWithinMonthlyBudget(): void {
+  if (isFreeTierMode()) return;
   const limitUsd = getMonthlyBudgetLimitUsd();
   const state = getMonthlyUsageState();
   if (state.estimatedCostUsd >= limitUsd) {
@@ -218,11 +242,13 @@ export function recordGeminiUsage(
   modelName: string,
   usage?: UsageMetadataLike | null
 ): MonthlyAiUsageState {
+  const freeTier = isFreeTierMode();
   const state = getMonthlyUsageState();
   const est = estimateRequestCostUsd(modelName, usage);
+  const recordedCostUsd = freeTier ? 0 : est.costUsd;
   const next: MonthlyAiUsageState = {
     yearMonth: state.yearMonth,
-    estimatedCostUsd: Math.round((state.estimatedCostUsd + est.costUsd) * 1_000_000) / 1_000_000,
+    estimatedCostUsd: Math.round((state.estimatedCostUsd + recordedCostUsd) * 1_000_000) / 1_000_000,
     requestCount: state.requestCount + 1,
     inputTokens: state.inputTokens + est.inputTokens,
     outputTokens: state.outputTokens + est.outputTokens,

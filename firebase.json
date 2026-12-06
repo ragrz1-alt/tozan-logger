@@ -1,4 +1,7 @@
 {
+  "firestore": {
+    "rules": "firestore.rules"
+  },
   "hosting": {
     "public": "dist",
     "ignore": [
@@ -6,9 +9,35 @@
       "**/.*",
       "**/node_modules/**",
       "cams/**/*.jpg",
+      "cams/*.backup.json",
       "cams/test_poc_archive/**"
     ],
     "headers": [
+      {
+        "source": "**",
+        "headers": [
+          {
+            "key": "X-Content-Type-Options",
+            "value": "nosniff"
+          },
+          {
+            "key": "X-Frame-Options",
+            "value": "DENY"
+          },
+          {
+            "key": "Referrer-Policy",
+            "value": "strict-origin-when-cross-origin"
+          },
+          {
+            "key": "Permissions-Policy",
+            "value": "camera=(), microphone=(), geolocation=()"
+          },
+          {
+            "key": "Content-Security-Policy",
+            "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https://ragrz1-alt.github.io https://rishiri-town.jp https://i.ytimg.com data: blob:; frame-src https://www.youtube.com https://www.youtube-nocookie.com; connect-src 'self' https://ragrz1-alt.github.io https://www.jma.go.jp https://www.data.jma.go.jp https://api.open-meteo.com https://archive-api.open-meteo.com https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://rishiri-town.jp; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+          }
+        ]
+      },
       {
         "source": "**/*.@(json|html)",
         "headers": [

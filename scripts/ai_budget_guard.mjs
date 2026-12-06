@@ -8,6 +8,7 @@ const MODEL_PRICING_MAP = {
   'gemini-4-hydrogen': { inputPer1M: 1.5, cachedInputPer1M: 0.075, outputPer1M: 7.5 },
   'gemini-4-argon': { inputPer1M: 3.0, cachedInputPer1M: 0.3, outputPer1M: 15.0 },
   'gemini-4-carbon': { inputPer1M: 5.0, cachedInputPer1M: 0.5, outputPer1M: 25.0 },
+  'gemini-3.8-flash': { inputPer1M: 0.75, cachedInputPer1M: 0.075, outputPer1M: 3.75 },
   'gemini-3.7-flash': { inputPer1M: 0.5, cachedInputPer1M: 0.05, outputPer1M: 3.0 },
   'gemini-3.6-flash': { inputPer1M: 0.5, cachedInputPer1M: 0.05, outputPer1M: 3.0 },
   'gemini-3.5-flash': { inputPer1M: 0.3, cachedInputPer1M: 0.03, outputPer1M: 2.5 },
@@ -41,30 +42,49 @@ export function getMonthlyBudgetLimitUsd() {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MONTHLY_BUDGET_USD;
 }
 
-/**
- * 環境変数 -> .env.development.local -> .env.local -> .env の順で API キーを読み込む
- * （本番ビルド vite build が読み込まない .env.development.local を最優先推奨）
- */
-export async function loadGeminiApiKey() {
-  if (process.env.VITE_GEMINI_API_KEY?.trim()) {
-    return process.env.VITE_GEMINI_API_KEY.trim();
+const ENV_FILES = ['.env.development.local', '.env.local', '.env'];
+
+async function readEnvValueFromFiles(varNames) {
+  for (const name of varNames) {
+    if (process.env[name]?.trim()) {
+      return process.env[name].trim();
+    }
   }
-  for (const envFile of ['.env.development.local', '.env.local', '.env']) {
+  for (const envFile of ENV_FILES) {
     try {
       const envContent = await fs.readFile(path.join(process.cwd(), envFile), 'utf-8');
-      const match = envContent.match(/^VITE_GEMINI_API_KEY=(.*)$/m);
-      if (match && match[1].trim()) {
-        return match[1].trim().replace(/^["']|["']$/g, '');
+      for (const name of varNames) {
+        const match = envContent.match(new RegExp(`^${name}=(.*)$`, 'm'));
+        if (match && match[1].trim()) {
+          return match[1].trim().replace(/^["']|["']$/g, '');
+        }
       }
     } catch {
       // file not found
     }
   }
+  return '';
+}
+
+/**
+ * 環境変数 -> .env.development.local -> .env.local -> .env の順で API キーを読み込む
+ * （本番ビルド vite build が読み込まない .env.development.local を最優先推奨）
+ */
+export async function loadGeminiApiKey() {
+  const key = await readEnvValueFromFiles(['VITE_GEMINI_API_KEY']);
+  if (key) return key;
   throw new Error('VITE_GEMINI_API_KEY が環境変数または .env.local / .env に設定されていません');
 }
 
+export async function isFreeTierMode(options = {}) {
+  if (options?.freeTier === true) return true;
+  if (options?.freeTier === false) return false;
+  const val = (await readEnvValueFromFiles(['GEMINI_FREE_TIER', 'VITE_GEMINI_FREE_TIER'])).toLowerCase();
+  return val === 'true' || val === '1';
+}
+
 export function getThinkingConfigForModel(modelName, purpose = 'camera') {
-  if (!modelName.startsWith('gemini-4')) {
+  if (!modelName.startsWith('gemini-4') && !modelName.startsWith('gemini-3.8')) {
     return undefined;
   }
   return {
@@ -126,23 +146,29 @@ export async function getMonthlyUsageState() {
   }
 }
 
-export async function assertWithinMonthlyBudget() {
+export async function assertWithinMonthlyBudget(options = {}) {
+  const freeTier = await isFreeTierMode(options);
   const limitUsd = getMonthlyBudgetLimitUsd();
   const state = await getMonthlyUsageState();
+  if (freeTier) {
+    return { state, limitUsd, freeTier: true };
+  }
   if (state.estimatedCostUsd >= limitUsd) {
     throw new BudgetExceededError(
       `[予算ガード] 今月 (${state.yearMonth}) の推定利用額が安全上限 $${limitUsd.toFixed(2)}（特典$10枠）に達したため処理を中断しました。`
     );
   }
-  return { state, limitUsd };
+  return { state, limitUsd, freeTier: false };
 }
 
-export async function recordGeminiUsage(modelName, usage) {
+export async function recordGeminiUsage(modelName, usage, options = {}) {
+  const freeTier = await isFreeTierMode(options);
   const state = await getMonthlyUsageState();
   const est = estimateRequestCostUsd(modelName, usage);
+  const recordedCostUsd = freeTier ? 0 : est.costUsd;
   const next = {
     yearMonth: state.yearMonth,
-    estimatedCostUsd: Math.round((state.estimatedCostUsd + est.costUsd) * 1_000_000) / 1_000_000,
+    estimatedCostUsd: Math.round((state.estimatedCostUsd + recordedCostUsd) * 1_000_000) / 1_000_000,
     requestCount: state.requestCount + 1,
     inputTokens: state.inputTokens + est.inputTokens,
     outputTokens: state.outputTokens + est.outputTokens,
@@ -150,5 +176,5 @@ export async function recordGeminiUsage(modelName, usage) {
     lastUpdatedAt: new Date().toISOString(),
   };
   await fs.writeFile(getUsageFilePath(), JSON.stringify(next, null, 2), 'utf-8');
-  return { state: next, requestCostUsd: est.costUsd };
+  return { state: next, requestCostUsd: recordedCostUsd, freeTier };
 }

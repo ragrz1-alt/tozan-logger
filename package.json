@@ -12,6 +12,9 @@
     "preview": "vite preview",
     "cams:sync": "node scripts/sync_cams_to_firestore.mjs",
     "cams:publish": "node scripts/analyze_cams_batch.mjs --sync --push",
+    "cams:publish:free": "node scripts/analyze_cams_batch.mjs --free --sync --push",
+    "cams:recheck:overcast": "node scripts/analyze_cams_batch.mjs --recheck-overcast --sync --push",
+    "cams:recheck:old": "node scripts/analyze_cams_batch.mjs --recheck-old --sync --push",
     "cams:summer": "node scripts/analyze_cams_batch.mjs --force --from 2026-07-28 --to 2026-09-30 --sync --push"
   },
   "dependencies": {

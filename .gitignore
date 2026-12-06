@@ -12,7 +12,12 @@ dist
 dist-ssr
 *.local
 .ai-usage-budget.json
+.firebase/
 public/cams/analysis_results.backup.json
+
+# Internal project governance / local-only operational docs (never commit to public repo)
+GEMINI.md
+STATUS.md
 
 # Editor directories and files
 .vscode/*

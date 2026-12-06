@@ -5,6 +5,8 @@ import { fetchWeatherData, fetchHourlyWeatherData, type WeatherData, type Hourly
 import { saveLogsToDB, loadLogsFromDB, clearLogsFromDB } from './utils/storage';
 import { Trash2, Calendar as CalendarIcon, Cloud, CloudDownload, CloudUpload, Key, Database, Mountain, Compass, Layers, PlusCircle, X, Lock, Unlock, Eye, RefreshCw, Video, Info, BarChart3, Sparkles } from 'lucide-react';
 import { saveLogsToFirestore, loadLogsFromFirestore, checkCloudMetadata } from './utils/firebaseStorage';
+import { subscribeAdminAuth } from './utils/firebaseAuth';
+import type { User } from 'firebase/auth';
 import { isFirebaseConfigured } from './config/firebaseConfig';
 import { YearlySummaryBanner } from './components/YearlySummaryBanner';
 import { MonthlySummaryBanner } from './components/MonthlySummaryBanner';
@@ -45,23 +47,25 @@ function App() {
   // System Info & Weather Source Modal
   const [isSystemInfoOpen, setIsSystemInfoOpen] = useState(false);
 
-  // Admin / Public Viewer Mode
+  // Admin / Public Viewer Mode (Firebase Authentication ベース)
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(() => {
-    if (window.location.search.includes('mode=view') || window.location.search.includes('public=1')) {
-      return false;
-    }
-    return localStorage.getItem('tozan_admin_unlocked') === 'true';
-  });
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const isForcedViewMode =
+    window.location.search.includes('mode=view') || window.location.search.includes('public=1');
+  const isAdmin = !isForcedViewMode && authUser !== null;
 
-  const handleAdminUnlock = () => {
-    localStorage.setItem('tozan_admin_unlocked', 'true');
-    setIsAdmin(true);
-  };
+  useEffect(() => {
+    const unsubscribe = subscribeAdminAuth((user) => {
+      setAuthUser(user);
+      if (!user) {
+        setShowDataManagement(false);
+      }
+    });
+    return () => unsubscribe();
+  }, []);
 
-  const handleAdminLock = () => {
-    localStorage.removeItem('tozan_admin_unlocked');
-    setIsAdmin(false);
+  const handleAdminSignedOut = () => {
+    setAuthUser(null);
     setShowDataManagement(false);
   };
 
@@ -153,7 +157,7 @@ function App() {
     if (success) {
       setCloudMessage(`クラウド (Firebase) に ${entries.length} 件のログを保存・同期しました！`);
     } else {
-      setCloudMessage('保存に失敗しました。接続設定を確認してください。');
+      setCloudMessage('保存に失敗しました。管理者ログイン状態と Firestore セキュリティルールを確認してください。');
     }
     setTimeout(() => setCloudMessage(null), 6000);
   };
@@ -736,8 +740,9 @@ function App() {
               isOpen={isAdminModalOpen}
               onClose={() => setIsAdminModalOpen(false)}
               isAdmin={isAdmin}
-              onUnlock={handleAdminUnlock}
-              onLock={handleAdminLock}
+              adminEmail={authUser?.email}
+              adminUid={authUser?.uid}
+              onSignedOut={handleAdminSignedOut}
             />
           )}
 
