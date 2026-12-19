@@ -3,6 +3,12 @@ import {
   saveCameraAnalysisToFirestore,
   loadCameraAnalysisFromFirestore,
 } from '../utils/firebaseStorage';
+import {
+  getSeasonModeForDate,
+  getTargetHoursForDate,
+} from '../utils/cameraAnalysisCore';
+
+export { getSeasonModeForDate, getTargetHoursForDate };
 
 export type CameraId = 'oshidomari' | 'ferry' | 'himenuma' | 'kutsugata' | 'otadomari' | 'senposhi';
 export type SeasonMode = 'summer' | 'winter_bc';
@@ -26,6 +32,8 @@ export interface ImageAnalysis {
   confidence?: ConfidenceLevel;
   reason: string;
   status?: string;
+  prompt_v?: number;
+  modelUsed?: string;
 }
 
 /**
@@ -71,44 +79,6 @@ export interface DailyCameraSummary {
 }
 
 /**
- * 日付文字列 (YYYY-MM-DD) から季節分析モードを判定する
- * - 5月〜10月: 'summer' (🏔️ 夏山・観光分析モード)
- * - 11月〜4月: 'winter_bc' (🎿 冬山・BC分析モード)
- */
-export function getSeasonModeForDate(dateStr?: string): SeasonMode {
-  if (!dateStr) return 'summer';
-  const parts = dateStr.split('-');
-  const month = parseInt(parts[1] || '7', 10);
-  if ([11, 12, 1, 2, 3, 4].includes(month)) {
-    return 'winter_bc';
-  }
-  return 'summer';
-}
-
-/**
- * 季節・月ごとの目的に合わせたAI解析対象時間帯（2時間おき）を返す
- * - 5〜8月（極昼・盛夏期）: 03, 05, 07, 09, 11, 13, 15, 17, 19 (9回) ※2026-10-28以前の過去日は05〜17
- * - 9〜10月（秋山・紅葉期）: 05, 07, 09, 11, 13, 15, 17 (7回)
- * - 11〜2月（初冬・厳冬BC期）: 07, 09, 11, 13, 15 (5回: 暗闇ノイズを除外しBC行動帯に集中)
- * - 3〜4月（春山・残雪BC期）: 05, 07, 09, 11, 13, 15, 17 (7回)
- */
-export function getTargetHoursForDate(dateStr?: string): string[] {
-  if (!dateStr) return ['05', '07', '09', '11', '13', '15', '17'];
-  // 2026-10-28より前の既存アーカイブ期間は05〜17時の7スロット記録
-  if (dateStr < '2026-10-28') {
-    return ['05', '07', '09', '11', '13', '15', '17'];
-  }
-  const month = parseInt(dateStr.split('-')[1] || '10', 10);
-  if ([5, 6, 7, 8].includes(month)) {
-    return ['03', '05', '07', '09', '11', '13', '15', '17', '19'];
-  }
-  if ([11, 12, 1, 2].includes(month)) {
-    return ['07', '09', '11', '13', '15'];
-  }
-  return ['05', '07', '09', '11', '13', '15', '17'];
-}
-
-/**
  * 1枚の解析結果から「推定視界高度 (0/500/1000/1700m)」「BCフィールド判定」「冠雪ライン」を取得する
  * （過去の解析済みデータに対しても、視界・理由テキストから後方互換で自動推定する）
  */
@@ -145,16 +115,8 @@ export function getEffectiveElevation(cam: ImageAnalysis): {
     }
   }
 
-  let snowLine: SnowLineStatus = cam.snow_line || 'none';
-  if (!cam.snow_line && cam.reason) {
-    if (cam.reason.includes('全面積雪') || cam.reason.includes('山麓まで雪')) {
-      snowLine = 'full_snow';
-    } else if (cam.reason.includes('中腹まで雪') || cam.reason.includes('中腹まで冠雪')) {
-      snowLine = 'mid_slope';
-    } else if (cam.reason.includes('冠雪') || cam.reason.includes('雪化粧') || cam.reason.includes('積雪')) {
-      snowLine = 'summit_cap';
-    }
-  }
+  // 積雪ラインは廃止済み（後方互換のためフィールドがある場合のみそのまま保持）
+  const snowLine: SnowLineStatus = cam.snow_line || 'none';
 
   return { elevationM, bcStatus, snowLine };
 }
@@ -406,21 +368,24 @@ export function evaluateDailyCameraVisibility(
     byCameraElevation[cam] = avgTop >= 1450 ? 1700 : avgTop >= 750 ? 1000 : avgTop >= 250 ? 500 : 0;
   });
 
+  const clearCount = validCams.filter(c => c.visibility === 'clear' && c.summit_visible !== false).length;
+  const foggyCount = validCams.filter(c => c.visibility === 'foggy').length;
+  const cloudyCount = validCams.length - clearCount - foggyCount;
+  const sunnyCount = validCams.filter(c => c.is_sunny).length;
+  const sunnyRatio = Math.round((sunnyCount / validCams.length) * 100) / 100;
+
   const camValues = Object.values(byCamera);
+  const clearCamCount = camValues.filter(r => r === 'clear').length;
+  const clearSlotRatio = validCams.length > 0 ? clearCount / validCams.length : 0;
   let mountainCategory: 'clear' | 'cloudy' | 'foggy' | 'unknown' = 'unknown';
-  if (camValues.includes('clear')) {
+  // 1地点だけわずかなコマで偶然 clear になった日を除外し、2地点以上 clear または全有効コマの25%以上が clear の日を「山頂視認」とする
+  if (clearCamCount >= 2 || (clearCamCount >= 1 && clearSlotRatio >= 0.25)) {
     mountainCategory = 'clear';
   } else if (camValues.every(r => r === 'foggy' || r === 'unknown')) {
     mountainCategory = 'foggy';
   } else {
     mountainCategory = 'cloudy';
   }
-
-  const clearCount = validCams.filter(c => c.visibility === 'clear' && c.summit_visible !== false).length;
-  const foggyCount = validCams.filter(c => c.visibility === 'foggy').length;
-  const cloudyCount = validCams.length - clearCount - foggyCount;
-  const sunnyCount = validCams.filter(c => c.is_sunny).length;
-  const sunnyRatio = Math.round((sunnyCount / validCams.length) * 100) / 100;
 
   const totalCloud = validCams.reduce(
     (sum, c) => sum + (typeof c.cloud_cover === 'number' ? c.cloud_cover : 5),

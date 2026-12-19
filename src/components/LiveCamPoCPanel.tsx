@@ -17,7 +17,6 @@ import {
 import {
   useCameraAnalysis,
   type ImageAnalysis,
-  type SnowLineStatus,
   evaluateDailyCameraVisibility,
   persistCameraAnalysisResults,
   getTargetHoursForDate,
@@ -72,16 +71,6 @@ function getSingleStatusPill(
   }
 }
 
-function getSnowLineText(snowLine: SnowLineStatus): string | null {
-  if (snowLine === 'none') return null;
-  const map: Record<Exclude<SnowLineStatus, 'none'>, string> = {
-    summit_cap: '山頂冠雪',
-    mid_slope: '中腹積雪',
-    full_snow: '全面積雪',
-  };
-  return map[snowLine];
-}
-
 export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = false }) => {
   // 共通フックから解析結果を取得（App.tsx と重複通信しない）
   const { analysisResults } = useCameraAnalysis();
@@ -108,7 +97,7 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
     return today >= '2026-07-28' ? today : '2026-10-22';
   });
   const [overwriteExisting, setOverwriteExisting] = useState(false);
-  const [selectedModel, setSelectedModel] = useState('gemini-4-hydrogen');
+  const [selectedModel, setSelectedModel] = useState('gemini-4-helium');
 
   const [weatherMap, setWeatherMap] = useState<Record<string, WeatherData>>({});
   const [isLoadingWeather, setIsLoadingWeather] = useState(false);
@@ -473,8 +462,6 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
       ? { label: '山頂雲隠れ', bg: 'rgba(100, 116, 139, 0.14)', color: '#334155' }
       : null;
 
-  const daySnowLabel = getSnowLineText(dailySummary.dominantSnowLine);
-
   return (
     <div className="card" style={{ borderTop: '3px solid #2563eb', marginBottom: '2rem', padding: '1.5rem 1.65rem' }}>
       {/* ===== ブロック1：ヘッダー ＆ 日付・気象・1日の結論 ===== */}
@@ -791,7 +778,6 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
             {hasValidAnalysisForDay && (
               <span style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
                 平均雲量 <strong style={{ color: 'var(--text-primary)' }}>{dailySummary.avgCloudCover ?? '-'}/10</strong>
-                {daySnowLabel ? ` ・ ${daySnowLabel}` : ''}
                 {dailySummary.morningClearAfternoonFoggy ? ' ・ 朝クリア→午後ガス傾向' : ''}
               </span>
             )}
@@ -989,13 +975,11 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
                         result.cloud_pattern
                       )
                     : null;
-                  const snowLabel = elevInfo ? getSnowLineText(elevInfo.snowLine) : null;
 
                   const metaItems: string[] = [];
                   if (result && !isMissingResult && elevInfo) {
                     metaItems.push(`雲量 ${result.cloud_cover}/10`);
                     metaItems.push(result.is_sunny ? '日差しあり' : '日差しなし');
-                    if (snowLabel) metaItems.push(snowLabel);
                   }
 
                   return (

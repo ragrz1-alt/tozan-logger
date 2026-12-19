@@ -442,13 +442,18 @@ export const getWeatherCategory = (
 
   const camEval = camData && camData.length > 0 ? evaluateDailyCameraVisibility(camData) : null;
   const hasCam = camEval !== null && camEval.validCount > 0;
+  // 高曇り（全天曇天・日差しゼロ）の山頂視認日は「晴れ救済」から除外し、雲量<=6.5または日差し比率>=35%の快晴系のみを晴れ扱いとする
+  const isTrulySunnySummit =
+    hasCam &&
+    camEval.mountainCategory === 'clear' &&
+    ((camEval.avgCloudCover !== null && camEval.avgCloudCover <= 6.5) || camEval.sunnyRatio >= 0.35);
 
   // Step 2: 雨判定 ＆ 夜間通り雨の救済
   if (precip >= 3.0) {
     // 3.0〜5.5mm程度の雨でも、日中に実測日照が5.0時間以上（またはカメラの半数以上が晴天）なら「夜間通り雨・日中晴れ」
     const isDaytimeSunny =
       (sunshineHours !== undefined && sunshineHours !== null && sunshineHours >= 5.0) ||
-      (hasCam && camEval.sunnyRatio >= 0.5 && camEval.mountainCategory === 'clear');
+      (hasCam && camEval.sunnyRatio >= 0.5 && isTrulySunnySummit);
     if (precip < 6.0 && isDaytimeSunny) {
       return 'Sunny';
     }
@@ -460,7 +465,7 @@ export const getWeatherCategory = (
     const hasGoodSun = sunshineHours !== undefined && sunshineHours !== null && sunshineHours >= 4.0;
     const isCamSunny =
       hasCam &&
-      (camEval.mountainCategory === 'clear' ||
+      (isTrulySunnySummit ||
         camEval.sunnyRatio >= 0.45 ||
         (camEval.avgCloudCover !== null && camEval.avgCloudCover <= 5.0));
     if (!hasGoodSun && !isCamSunny) {
@@ -472,7 +477,7 @@ export const getWeatherCategory = (
   if (hasCam) {
     // パターンA【救済】: 沓形市街地の日照が短くても、鴛泊・仙法志を含む3方向カメラで好天・山頂快晴が確認された日
     if (
-      camEval.mountainCategory === 'clear' ||
+      isTrulySunnySummit ||
       camEval.sunnyRatio >= 0.45 ||
       (camEval.avgCloudCover !== null && camEval.avgCloudCover <= 5.0)
     ) {

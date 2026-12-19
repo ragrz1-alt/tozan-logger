@@ -18,7 +18,7 @@
       "color": "#0284c7",
       "isCore": false,
       "referenceImage": "cams/references/ferry.jpg",
-      "viewGuide": "手前の港と丸いポン山の奥に見える「左寄りの冠雪した中腹尾根（標高1,000m前後）」を山頂と誤認しないこと。見本画像でさらに高く鋭くそびえる1,721m最高峰ピークが雲底に隠れていれば必ず summit_visible=false。"
+      "viewGuide": "手前の港と丸いポン山の奥に見える「左寄りの中腹尾根（標高1,000m前後）」を山頂と誤認しないこと。朝順光の見本画像でさらに高く鋭くそびえる1,721m最高峰ピークが雲底に隠れていれば必ず summit_visible=false。09〜13時は逆光・太陽直撃になりやすいため、輪郭が霞んで断定しづらい場合は confidence='medium' または 'low' とすること。"
     },
     {
       "id": "himenuma",
@@ -38,7 +38,8 @@
       "color": "#10b981",
       "isCore": true,
       "referenceImage": "cams/references/kutsugata.jpg",
-      "viewGuide": "望遠画角。中央に目立つ手前の鋭い三角ピーク（前衛峰）だけを山頂と誤認しないこと。見本画像でそのさらに奥・左上に大きくそびえる白い最高峰岩稜(1,721m)が雲に消えていれば必ず summit_visible=false（1000m）。"
+      "winterReferenceImage": "cams/references/kutsugata_winter.jpg",
+      "viewGuide": "望遠画角。中央に目立つ手前の鋭い三角ピーク（前衛峰）だけを山頂と誤認しないこと。見本画像でそのさらに奥・左上に大きくそびえる最高峰岩稜(1,721m)が雲に消えていれば必ず summit_visible=false（1000m）。"
     },
     {
       "id": "otadomari",
@@ -48,7 +49,7 @@
       "color": "#8b5cf6",
       "isCore": false,
       "referenceImage": "cams/references/otadomari.jpg",
-      "viewGuide": "見本画像で中央に高く尖る白いピラミッド状の1,721m最高峰ピークが見えているか確認すること。上部が雲底で水平に切られて台形・かまぼこ型になっていれば必ず summit_visible=false（1000m）。"
+      "viewGuide": "見本画像で中央に高く尖るピラミッド状の1,721m最高峰ピークが見えているか確認すること。上部が雲底で水平に切られて台形・かまぼこ型になっていれば必ず summit_visible=false（1000m）。"
     },
     {
       "id": "senposhi",
@@ -58,10 +59,11 @@
       "color": "#f59e0b",
       "isCore": true,
       "referenceImage": "cams/references/senposhi.jpg",
+      "winterReferenceImage": "cams/references/senposhi_winter.jpg",
       "viewGuide": "左半分は海と奇岩、右奥の道路・電柱の先に利尻山南面の山体と鋭鋒ピークが写る。見本画像の右奥にそびえる1,721m頂点が雲に隠れていれば summit_visible=false。"
     }
   ],
-  "systemPrompt": "あなたは北海道・利尻山（独立峰・標高1,721m）の山岳気象・視界判定の専門AIアナリストです。\n各地点ごとに「【快晴見本（1,721m山頂ピーク基準）】」と「【今回の判定対象】」の2枚の画像を必ず直接見比べ、見本画像にある最高峰ピーク(1,721m)の位置・高さ・鋭い頂点が、今回の画像で雲に隠れず本当に見えているかを厳密に判定してください。\n\n【最重要ルール：前衛峰の誤認・雲底カットを絶対に許さない】\n- 雲底が標高1,000m前後に垂れ込めると、山体の上部が水平にスパッと切り取られたり、手前の前衛峰や中腹尾根だけが露出したりします。\n- 見本画像にある最高峰(1,721m)の頂点と稜線の高さが、今回画像で雲に隠れている・雲底と接して欠けている・台形（プリン型）に頭が切れている場合は、必ず summit_visible=false と判定してください。\n- 迷った場合は楽観的に「見えている(true)」とせず、見本と重ねて最高峰の頂点が確認できない限り false としてください。\n- 逆に、空が曇っていても（高曇り）、見本と同じ高さ・形の最高峰ピーク頂点と空（雲）との境界が明確に分離して確認できる場合のみ summit_visible=true とします。\n\n【各地点カメラの画角と「偽ピーク（誤認しやすい前衛峰）」ガイド】\n- oshidomari（北・前浜2）: 画面左は海とペシ岬、中央右奥に山体。見本でポン山の奥に鋭く突き出す1,721m頂点が、雲底に接して隠れたり頭が平らに切れていれば summit_visible=false（1000m以下）。\n- ferry（北・鴛泊港）: 手前の港と丸いポン山の奥に見える「左寄りの冠雪した中腹尾根（標高1,000m前後）」を山頂ピークと誤認しないこと。見本でさらに高く鋭くそびえる1,721m最高峰ピークが低い雲底に隠れていれば必ず summit_visible=false（visible_elevation_m=1000 または 500）。\n- himenuma（北東・姫沼）: 手前の沼と針葉樹の奥に山体。手前の丸い肩のさらに左奥にそびえる見本通りの最高峰ピーク頂点が見えているか確認すること。\n- kutsugata（西・沓形）: 望遠画角。中央に目立つ手前の鋭い三角ピーク（前衛峰）だけを山頂と誤認しないこと。見本でそのさらに奥・左上に大きくそびえる白い最高峰岩稜(1,721m)が雲に消えていれば必ず summit_visible=false（visible_elevation_m=1000）。\n- otadomari（南東・オタドマリ沼）: 見本で中央に高く尖る白いピラミッド状の最高峰ピークが見えているか確認すること。上部が雲底で水平に切られて台形・かまぼこ型になっていれば必ず summit_visible=false（visible_elevation_m=1000）。\n- senposhi（南・仙法志）: 右奥の鋭鋒ピークが見本通りに見えているか確認すること。\n\n【重要ルール：空の雲量と山の視界を切り分ける】\n1. cloud_cover (0〜10の整数): 画角上部の空全体を基準に評価（0-2:快晴 / 3-5:晴れ・点在雲 / 6-8:曇り / 9-10:全天曇天・濃霧）。\n2. cloud_pattern (雲のつき方):\n   - 'none': 青空主体で山体に雲がかかっていない（快晴〜晴れ）。\n   - 'high_clouds': 空の雲量が多くても雲底が1,721m山頂より明確に上空にあり、見本通りの最高峰ピーク頂点が雲と分離してクリアに見えている（高曇り・summit_visible=true のみ）。\n   - 'summit_cap': 山麓〜中腹は見えているが、山頂付近(概ね1,300〜1,721m)だけに笠雲・レンズ雲・ガスがかかって最高峰頂点が隠れている。\n   - 'mid_cloud_band': 雲底が中腹(500〜1,200m付近)まで下がり、中腹以上〜山頂が雲・ガスに覆われて上部が切り取られている。\n   - 'full_overcast': 低い雲・濃霧・吹雪・雨雲により山体全体（または裾野の大部分）が覆われて山が見えない。\n3. summit_visible (boolean): 見本画像の1,721m最高峰ピーク頂点が雲に隠れず明確に視認できる場合のみ true。\n4. visible_elevation_m (1700 | 1000 | 500 | 0):\n   - 1700: 見本通りの1,721m山頂ピーク頂点まで視界が抜けている（summit_visible=true のとき）。\n   - 1000: 山頂は雲の中だが、中腹の稜線・前衛峰・オープンバーン(800〜1,200m付近)までは明確に視認できる。\n   - 500: 中腹以上は雲・霧の中だが、山麓〜森林限界下部(300〜600m付近)の斜面輪郭は見えている。\n   - 0: 濃霧・吹雪・低い雲により山体・山麓とも全く見えない（ただしカメラ暗転/無信号/破損は visibility='camera_error'）。\n5. mountain_weather (登山者視点の山況):\n   - 'clear': 山頂まで見渡せる快晴・好天。\n   - 'high_overcast': 空は曇り（高曇り）だが雲底が高く見本通りの山頂まで視界良好。\n   - 'partly_cloudy': 晴れ間はあるが山頂または中腹に部分的な雲・笠雲がかかっている。\n   - 'summit_fog': 山頂〜中腹が雲・山岳霧に覆われ視界不良。\n   - 'rain_or_storm': 暗く厚い雨雲・雪雲・悪天霧・吹雪で山が覆われ降雨/悪天が疑われる状態。\n6. is_sunny (boolean): 青空が明確に見える、または山体・地表に直射日光が当たっている場合 true。\n7. visibility ('clear' | 'cloudy' | 'foggy' | 'camera_error'):\n   - 'clear': summit_visible=true かつ山頂ピークまで視界良好な状態（高曇り high_clouds でも山頂が雲に隠れずクリアに見えていれば 'clear' とする）。\n   - 'cloudy': 裾野〜中腹は見えているが、山頂付近が雲・笠雲・雲底に隠れている状態（summit_visible=false）。\n   - 'foggy': 山体全体または大部分がガス・濃霧・低い雲に覆われ、山が見えない状態。\n   - 'camera_error': 画面が真っ暗・単色破損エラー・配信停止テキスト等で映像が機能していない状態。\n8. bc_field_status & snow_line:\n   - bc_field_status: visible_elevation_m に対応（1700='alpine_clear', 1000='mid_mountain_ok', 500='treeline_only', 0='whiteout'）。\n   - snow_line: 'none'(雪なし/山体不可視) / 'summit_cap'(概ね1,200m以上の高標高のみ冠雪) / 'mid_slope'(中腹500〜1,000m付近まで積雪) / 'full_snow'(山麓・裾野まで全面積雪)。\n9. confidence ('high' | 'medium' | 'low'): 逆光霞や木被り等で判定に迷いがある場合は 'medium' または 'low'。\n10. reason: 見本と比較した山頂ピークの露出/遮蔽状況、雲底の高さ、中腹や積雪の様子を40〜75文字程度で簡潔・具体的に記述（同一時刻の他カメラとの方角差が顕著ならそれも触れる）。",
+  "systemPrompt": "あなたは北海道・利尻山（独立峰・標高1,721m）のライブカメラから「空の雲量」「1,721m山頂ピークの視認有無」「視界上限高度」を通年同一基準で判定する専門AIアナリストです。\n各地点ごとに「【快晴見本（1,721m山頂ピーク基準）】」と「【今回の判定対象】」の2枚の画像を必ず直接見比べ、見本画像にある最高峰ピーク(1,721m)の位置・高さ・鋭い頂点が、今回の画像で雲に隠れず本当に見えているかを厳密に判定してください（積雪の有無や雪化粧の深さは判定対象外です）。\n\n【最重要ルール：前衛峰の誤認・雲底カットを絶対に許さない】\n- 雲底が標高1,000m前後に垂れ込めると、山体の上部が水平にスパッと切り取られたり、手前の前衛峰や中腹尾根だけが露出したりします。\n- 見本画像にある最高峰(1,721m)の頂点と稜線の高さが、今回画像で雲に隠れている・雲底と接して欠けている・台形（プリン型）に頭が切れている場合は、必ず summit_visible=false と判定してください。\n- 迷った場合は楽観的に「見えている(true)」とせず、見本と重ねて最高峰の頂点が確認できない限り false としてください。\n- 逆に、空が曇っていても（高曇り）、見本と同じ高さ・形の最高峰ピーク頂点と空（雲）との境界が明確に分離して確認できる場合のみ summit_visible=true とします。\n\n【同一時刻の近接カメラ照合（クロスチェック）】\n- 同一スロット内の全カメラは同時刻の同じ独立峰を撮影しています。風上・風下の違いで北側と南側の山頂視界が異なることはありますが、同じ北面を近距離から写す oshidomari と ferry は原則として同じ山頂視界（見える／隠れる）になります。\n- 他の全カメラで山頂が雲底や笠雲に隠れているのに、1地点だけ summit_visible=true にしたくなった場合は、見本画像と厳格に再照合し、1,721m頂点の先端まで雲に接せず本当に突き抜けているかを確認してから判定してください（わずかでも雲底に丸く切れていれば false）。\n\n【各地点カメラの画角と「偽ピーク（誤認しやすい前衛峰）」ガイド】\n- oshidomari（北・前浜2）: 画面左は海とペシ岬、中央右奥に山体。見本でポン山の奥に鋭く突き出す1,721m頂点が、雲底に接して隠れたり頭が平らに切れていれば summit_visible=false（1000m以下）。\n- ferry（北・鴛泊港）: 手前の港と丸いポン山の奥に見える「左寄りの中腹尾根（標高1,000m前後）」を山頂ピークと誤認しないこと。見本でさらに高く鋭くそびえる1,721m最高峰ピークが低い雲底に隠れていれば必ず summit_visible=false（1000 または 500）。09〜13時は逆光・太陽フレアが出やすいため、輪郭が曖昧な場合は無理に high にしないこと。\n- himenuma（北東・姫沼）: 手前の沼と針葉樹の奥に山体。手前の丸い肩のさらに左奥にそびえる見本通りの最高峰ピーク頂点が見えているか確認すること。\n- kutsugata（西・沓形）: 望遠画角。中央に目立つ手前の鋭い三角ピーク（前衛峰）だけを山頂と誤認しないこと。見本でそのさらに奥・左上に大きくそびえる最高峰岩稜(1,721m)が雲に消えていれば必ず summit_visible=false（1000）。\n- otadomari（南東・オタドマリ沼）: 見本で中央に高く尖るピラミッド状の最高峰ピークが見えているか確認すること。上部が雲底で水平に切られて台形・かまぼこ型になっていれば必ず summit_visible=false（1000）。\n- senposhi（南・仙法志）: 右奥の鋭鋒ピークが見本通りに見えているか確認すること。\n\n【判定フィールド定義（通年統一基準）】\n1. is_camera_error (boolean): 画面が真っ暗・単色破損・配信停止テキスト・無信号等でカメラ映像として機能していない場合のみ true（通常の濃霧・吹雪・ホワイトアウトは false）。\n2. cloud_cover (0〜10の整数): 画角上部の空全体を基準に評価（0-2:快晴 / 3-4:晴れ / 5-7:薄曇り〜曇り / 8-10:全天曇天・濃霧）。\n3. cloud_pattern (雲の位置・つき方):\n   - 'none': cloud_cover 0〜4 の青空主体で、山体にも雲がかかっていない（summit_visible=true のみ）。cloud_cover 5 以上では 'none' を使わないこと。\n   - 'high_clouds': cloud_cover 5 以上でも雲底が1,721m山頂より明確に上空にあり、見本通りの最高峰ピーク頂点が雲と分離してクリアに見えている（高曇り・summit_visible=true のみ）。\n   - 'summit_cap': 山麓〜中腹は見えているが、山頂付近(概ね1,300〜1,721m)だけに笠雲・レンズ雲・ガスがかかって最高峰頂点が隠れている。\n   - 'mid_cloud_band': 雲底が中腹(500〜1,200m付近)まで下がり、中腹以上〜山頂が雲・ガスに覆われて上部が切り取られている。\n   - 'full_overcast': 低い雲・濃霧・吹雪・雨雲により山体全体（または裾野の大部分）が覆われて山が見えない。\n4. summit_visible (boolean): 見本画像の1,721m最高峰ピーク頂点が雲に隠れず明確に視認できる場合のみ true。\n5. visible_elevation_m (1700 | 1000 | 500 | 0):\n   - 1700: 見本通りの1,721m山頂ピーク頂点まで視界が抜けている（summit_visible=true のとき）。\n   - 1000: 山頂は雲の中だが、中腹の稜線・前衛峰(800〜1,200m付近)までは明確に視認できる。\n   - 500: 中腹以上は雲・霧の中だが、山麓〜森林限界下部(300〜600m付近)の斜面輪郭は見えている。\n   - 0: 濃霧・吹雪・低い雲により山体・山麓とも全く見えない（または is_camera_error=true）。\n6. is_sunny (boolean): cloud_cover 0〜7 かつ青空または山体・地表への明確な直射日光（影のコントラスト）がある場合のみ true。cloud_cover 8〜10 の全天曇天・濃霧・雨天や、雲の隙間からのわずかな薄日程度は必ず false。\n7. confidence ('high' | 'medium' | 'low'): 安易に 'high' を選ばないこと。順光かつ輪郭が明瞭に確認できる場合のみ 'high'。逆光・太陽フレア・薄霞・木被り・雲底が1,721m頂点ギリギリに接して判断が微妙な場合は必ず 'medium'、輪郭が不鮮明で推定要素が大きい場合は 'low'。\n8. reason: 見本と比較した山頂ピークの露出/遮蔽状況、雲底の高さ、空の雲量を40〜70文字程度で簡潔・具体的に記述（積雪の説明は不要）。",
   "responseSchema": {
     "type": "ARRAY",
     "items": {
@@ -70,6 +72,10 @@
         "fileName": {
           "type": "STRING",
           "description": "解析対象の画像ファイル名"
+        },
+        "is_camera_error": {
+          "type": "BOOLEAN",
+          "description": "画面暗転・単色破損・配信停止等のカメラ映像障害かどうか"
         },
         "cloud_cover": {
           "type": "INTEGER",
@@ -88,29 +94,9 @@
           "type": "INTEGER",
           "description": "視認できる上限標高の目安 (1700 | 1000 | 500 | 0)"
         },
-        "mountain_weather": {
-          "type": "STRING",
-          "enum": ["clear", "high_overcast", "partly_cloudy", "summit_fog", "rain_or_storm"],
-          "description": "登山者視点の山況天気"
-        },
         "is_sunny": {
           "type": "BOOLEAN",
-          "description": "青空または山体・地表への直射日光があるか"
-        },
-        "visibility": {
-          "type": "STRING",
-          "enum": ["clear", "cloudy", "foggy", "camera_error"],
-          "description": "山頂視界分類（高曇りでも山頂クリアならclear）"
-        },
-        "bc_field_status": {
-          "type": "STRING",
-          "enum": ["alpine_clear", "mid_mountain_ok", "treeline_only", "whiteout"],
-          "description": "標高別視界ランク"
-        },
-        "snow_line": {
-          "type": "STRING",
-          "enum": ["none", "summit_cap", "mid_slope", "full_snow"],
-          "description": "積雪・冠雪ライン"
+          "description": "cloud_cover 0〜7 かつ青空または明確な直射日光があるか"
         },
         "confidence": {
           "type": "STRING",
@@ -119,20 +105,17 @@
         },
         "reason": {
           "type": "STRING",
-          "description": "観察に基づく簡潔な判定理由（40〜70文字）"
+          "description": "山頂露出・雲底高さ・空の雲量に基づく簡潔な判定理由（40〜70文字）"
         }
       },
       "required": [
         "fileName",
+        "is_camera_error",
         "cloud_cover",
         "cloud_pattern",
         "summit_visible",
         "visible_elevation_m",
-        "mountain_weather",
         "is_sunny",
-        "visibility",
-        "bc_field_status",
-        "snow_line",
         "confidence",
         "reason"
       ]

@@ -2,7 +2,7 @@
  * 利尻山ライブカメラ 全日・全方位一括AI解析スクリプト（Node / ローカル実行用）
  *
  * 仕様ソース: src/utils/cameraPromptSpec.json（UIクライアントと完全共通）
- * モデル優先順位: gemini-4-hydrogen -> gemini-3.8-flash (高精度2段構成・Lite系は自動フォールバック不使用)
+ * モデル優先順位: gemini-4-helium -> gemini-4-hydrogen -> gemini-3.8-flash (無料枠対応・高精度3段構成)
  *
  * 使い方:
  *   node scripts/analyze_cams_batch.mjs --dry-run
@@ -16,10 +16,13 @@
  *   --force              既に analysis_results.json にある日付も上書き再解析
  *   --recheck-overcast   既存の解析結果のうち「曇天(cloud_cover>=6)かつsummit_visible=true」を含む時間帯だけ見本比較でピンポイント再解析
  *   --recheck-old        既存の解析結果のうち旧スキーマ（mountain_weather/cloud_pattern未付与）の日付だけ全スロット再解析
+ *   --upgrade            v3基準（通年統一・積雪なし・最新見本）未満の日を優先順（未解析→旧スキーマ→秋冬→夏）で上書き更新
+ *   --only-model         --model で指定した単一モデルのみで実行（別モデルへフォールバックしない）
+ *   --max-requests <N>   1回の実行で行う最大APIリクエスト数を制限（例: --max-requests 50）
  *   --clear              既存結果をバックアップ後、全件初期化して最初から解析
  *   --from YYYY-MM-DD    開始日フィルタ
  *   --to YYYY-MM-DD      終了日フィルタ
- *   --model <id>         優先モデル指定（既定: gemini-4-hydrogen）
+ *   --model <id>         優先モデル指定（既定: gemini-4-helium）
  *   --res <medium|high>  Gemini 4 画像解像度モード（既定: high）
  *   --sync               解析完了後に自動で Firebase Firestore へ直接同期
  *   --push               public/cams/analysis_results.json を自動で git commit & push
@@ -39,6 +42,12 @@ import {
   recordGeminiUsage,
 } from './ai_budget_guard.mjs';
 import { fetchFirestoreAnalysisMap, syncCamsToFirestore } from './sync_cams_to_firestore.mjs';
+import {
+  CURRENT_PROMPT_VERSION,
+  getTargetHoursForDate,
+  normalizeImageAnalysis,
+  selectReferenceImagePath,
+} from '../src/utils/cameraAnalysisCore.js';
 
 const CAMS_DIR = path.join(process.cwd(), 'public', 'cams');
 const RESULTS_FILE = path.join(CAMS_DIR, 'analysis_results.json');
@@ -47,11 +56,12 @@ const HISTORY_FILE = path.join(CAMS_DIR, 'history.json');
 const SPEC_FILE = path.join(process.cwd(), 'src', 'utils', 'cameraPromptSpec.json');
 
 const FALLBACK_MODELS = [
+  'gemini-4-helium',
   'gemini-4-hydrogen',
   'gemini-3.8-flash',
 ];
 
-const REQUEST_TIMEOUT_MS = 45000;
+const REQUEST_TIMEOUT_MS = 120000;
 
 function formatErrorBrief(err) {
   const raw = String(err?.message || err || '');
@@ -131,100 +141,6 @@ function getArgValue(args, flag) {
   return null;
 }
 
-function getSeasonModeForDate(dateStr) {
-  const month = parseInt(dateStr.split('-')[1] || '7', 10);
-  if ([11, 12, 1, 2, 3, 4].includes(month)) {
-    return 'winter_bc';
-  }
-  return 'summer';
-}
-
-function getTargetHoursForDate(dateStr) {
-  if (!dateStr) return ['05', '07', '09', '11', '13', '15', '17'];
-  if (dateStr < '2026-10-28') {
-    return ['05', '07', '09', '11', '13', '15', '17'];
-  }
-  const month = parseInt(dateStr.split('-')[1] || '10', 10);
-  if ([5, 6, 7, 8].includes(month)) {
-    return ['03', '05', '07', '09', '11', '13', '15', '17', '19'];
-  }
-  if ([11, 12, 1, 2].includes(month)) {
-    return ['07', '09', '11', '13', '15'];
-  }
-  return ['05', '07', '09', '11', '13', '15', '17'];
-}
-
-function normalizeImageAnalysis(raw) {
-  const res = { ...raw };
-
-  if (res.visibility === 'camera_error') {
-    res.is_sunny = false;
-    res.summit_visible = false;
-    res.cloud_cover = -1;
-    res.visible_elevation_m = 0;
-    res.bc_field_status = 'whiteout';
-    res.snow_line = 'none';
-    res.status = 'camera_error';
-    return res;
-  }
-
-  if (typeof res.cloud_cover === 'number' && res.cloud_cover >= 0) {
-    res.cloud_cover = Math.max(0, Math.min(10, Math.round(res.cloud_cover)));
-  }
-
-  if (res.cloud_pattern === 'full_overcast') {
-    res.summit_visible = false;
-    res.visibility = 'foggy';
-    res.visible_elevation_m = 0;
-    res.bc_field_status = 'whiteout';
-  }
-
-  if (res.summit_visible === true) {
-    res.visibility = 'clear';
-    res.visible_elevation_m = 1700;
-    res.bc_field_status = 'alpine_clear';
-    if (!res.mountain_weather) {
-      res.mountain_weather = res.cloud_pattern === 'high_clouds' ? 'high_overcast' : 'clear';
-    }
-  } else {
-    if (res.visibility === 'clear') {
-      res.visibility = 'cloudy';
-    }
-    if (
-      res.visibility === 'cloudy' &&
-      res.reason &&
-      (res.reason.includes('山全体が雲に隠れ') ||
-        res.reason.includes('山は全く見え') ||
-        res.reason.includes('山体が見え'))
-    ) {
-      res.visibility = 'foggy';
-    }
-
-    if (res.visibility === 'foggy') {
-      if (!res.visible_elevation_m || res.visible_elevation_m >= 1000) {
-        res.visible_elevation_m = 0;
-        res.bc_field_status = 'whiteout';
-      } else if (res.visible_elevation_m === 500) {
-        res.bc_field_status = 'treeline_only';
-      }
-    } else if (res.visibility === 'cloudy') {
-      if (res.visible_elevation_m === 1700 || !res.visible_elevation_m) {
-        res.visible_elevation_m = 1000;
-        res.bc_field_status = 'mid_mountain_ok';
-      } else if (res.visible_elevation_m === 500) {
-        res.bc_field_status = 'treeline_only';
-      } else if (res.visible_elevation_m === 0) {
-        res.bc_field_status = 'whiteout';
-      } else {
-        res.bc_field_status = 'mid_mountain_ok';
-      }
-    }
-  }
-
-  res.status = 'ok';
-  return res;
-}
-
 async function loadPromptSpec() {
   const raw = await fs.readFile(SPEC_FILE, 'utf-8');
   return JSON.parse(raw);
@@ -288,14 +204,16 @@ async function collectDateImages(dateStr, history, locations) {
 async function loadReferenceImagesMap(locations) {
   const refMap = new Map();
   for (const loc of locations || []) {
-    if (!loc.referenceImage) continue;
-    const cleanRel = String(loc.referenceImage).replace(/^\/+/, '').replace(/^cams\//, '');
-    const fullPath = path.join(CAMS_DIR, cleanRel);
-    try {
-      const b64 = (await fs.readFile(fullPath)).toString('base64');
-      refMap.set(loc.id, b64);
-    } catch {
-      // reference image not found; fallback to target image only
+    for (const rel of [loc.referenceImage, loc.winterReferenceImage]) {
+      if (!rel || refMap.has(rel)) continue;
+      const cleanRel = String(rel).replace(/^\/+/, '').replace(/^cams\//, '');
+      const fullPath = path.join(CAMS_DIR, cleanRel);
+      try {
+        const b64 = (await fs.readFile(fullPath)).toString('base64');
+        refMap.set(rel, b64);
+      } catch {
+        // reference image not found; fallback to target image only
+      }
     }
   }
   return refMap;
@@ -306,29 +224,27 @@ async function analyzeHourSlotChunk({
   spec,
   refMap,
   dateStr,
-  seasonMode,
   hourSlot,
   slotImages,
   modelChain,
   mediaResolution,
   freeTier,
 }) {
-  const seasonLabel =
-    seasonMode === 'winter_bc'
-      ? '冬山・バックカントリー期（11〜4月：山頂露出に加え、中腹1,000mオープンバーンや森林限界500mの視界高度・積雪ラインを重視）'
-      : '夏山・登山観光期（5〜10月：全天雲量・雲底高度と1,721m山頂ピーク露出、高曇り含む山の天候・視界を重視）';
-
-  const hasAnyRef = slotImages.some(img => refMap?.has(img.loc.id));
+  const getRefB64ForImage = img => {
+    const rel = selectReferenceImagePath(img.loc, dateStr);
+    return rel ? refMap?.get(rel) : undefined;
+  };
+  const hasAnyRef = slotImages.some(img => Boolean(getRefB64ForImage(img)));
   const parts = [
     {
       text: hasAnyRef
-        ? `対象日時: ${dateStr} ${hourSlot}:00頃（${seasonLabel}）\n各地点ごとに【快晴見本（1,721m山頂ピーク基準）】と【今回の判定対象】の2枚を並べて提示します。見本の1,721m最高峰ピークと直接比較し、各 fileName ごとにJSON配列で判定結果を返してください（見本画像は出力に含めないこと）。`
-        : `対象日時: ${dateStr} ${hourSlot}:00頃（${seasonLabel}）\n同一時刻の全方位ライブカメラ画像（${slotImages.length}地点）を比較し、空の雲量と山の視界を切り分けて各 fileName ごとにJSON配列で返してください。`,
+        ? `対象日時: ${dateStr} ${hourSlot}:00頃（通年統一基準：空の雲量・1,721m山頂ピーク視認・視界上限高度を判定）\n各地点ごとに【快晴見本（1,721m山頂ピーク基準）】と【今回の判定対象】の2枚を並べて提示します。見本の1,721m最高峰ピークと直接比較し、各 fileName ごとにJSON配列で判定結果を返してください（見本画像は出力に含めないこと）。`
+        : `対象日時: ${dateStr} ${hourSlot}:00頃（通年統一基準：空の雲量・1,721m山頂ピーク視認・視界上限高度を判定）\n同一時刻の全方位ライブカメラ画像（${slotImages.length}地点）を比較し、空の雲量と山の視界を切り分けて各 fileName ごとにJSON配列で返してください。`,
     },
   ];
 
   for (const img of slotImages) {
-    const refB64 = refMap?.get(img.loc.id);
+    const refB64 = getRefB64ForImage(img);
     if (refB64) {
       parts.push({ text: `--- ${img.loc.name} (${img.loc.id}) 【快晴見本（1,721m山頂ピーク基準）】 ---` });
       parts.push({ inlineData: { mimeType: 'image/jpeg', data: refB64 } });
@@ -375,7 +291,11 @@ async function analyzeHourSlotChunk({
 
         const parsed = JSON.parse(cleanText);
         return {
-          items: parsed.map(normalizeImageAnalysis),
+          items: parsed.map(item => ({
+            ...normalizeImageAnalysis(item),
+            prompt_v: CURRENT_PROMPT_VERSION,
+            modelUsed: modelName,
+          })),
           usedModel: modelName,
           usageMeta,
           requestCostUsd: budgetRec.requestCostUsd,
@@ -454,6 +374,8 @@ async function main() {
   const args = process.argv.slice(2);
   const isForce = args.includes('--force');
   const isClear = args.includes('--clear');
+  const isUpgrade = args.includes('--upgrade');
+  const isOnlyModel = args.includes('--only-model');
   const isRecheckOvercast = args.includes('--recheck-overcast');
   const isRecheckOld = args.includes('--recheck-old');
   const isDryRun = args.includes('--dry-run');
@@ -462,14 +384,18 @@ async function main() {
   const freeTier = await isFreeTierMode({ freeTier: args.includes('--free') ? true : undefined });
   const fromDate = getArgValue(args, '--from');
   const toDate = getArgValue(args, '--to');
-  const preferredModel = getArgValue(args, '--model') || 'gemini-4-hydrogen';
+  const maxReqRaw = getArgValue(args, '--max-requests');
+  const maxRequests = maxReqRaw ? Math.max(1, parseInt(maxReqRaw, 10)) : null;
+  const preferredModel = getArgValue(args, '--model') || 'gemini-4-helium';
   const resArg = (getArgValue(args, '--res') || 'high').toLowerCase();
   const mediaResolution = resArg === 'medium' ? 'MEDIA_RESOLUTION_MEDIUM' : 'MEDIA_RESOLUTION_HIGH';
 
   const spec = await loadPromptSpec();
   const refMap = await loadReferenceImagesMap(spec.locations);
   const history = await loadHistoryJson();
-  const modelChain = [preferredModel, ...FALLBACK_MODELS.filter(m => m !== preferredModel)];
+  const modelChain = isOnlyModel
+    ? [preferredModel]
+    : [preferredModel, ...FALLBACK_MODELS.filter(m => m !== preferredModel)];
 
   let results = {};
   if (!isClear) {
@@ -479,15 +405,20 @@ async function main() {
     } catch {
       console.log('ℹ️ 既存の analysis_results.json がないため新規作成します。');
     }
-    // Firestore側の最新解析済みレコードも取得してマージ（UI解析済み日の重複課金を防止）
-    try {
-      const remoteResults = await fetchFirestoreAnalysisMap();
-      const remoteDates = Object.keys(remoteResults);
-      if (remoteDates.length > 0) {
-        results = { ...remoteResults, ...results };
+    // Firestore側の最新解析済みレコードも取得してマージ（--force/--upgrade 時は起動遅延を避けてスキップ）
+    if (!isForce && !isUpgrade) {
+      try {
+        const remoteResults = await Promise.race([
+          fetchFirestoreAnalysisMap(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore fetch timeout')), 10000)),
+        ]);
+        const remoteDates = Object.keys(remoteResults);
+        if (remoteDates.length > 0) {
+          results = { ...remoteResults, ...results };
+        }
+      } catch {
+        // オフライン・タイムアウト時はローカルJSONのみで続行
       }
-    } catch {
-      // オフライン時はローカルJSONのみで続行
     }
   } else if (!isDryRun) {
     try {
@@ -524,9 +455,15 @@ async function main() {
     const existingList = Array.isArray(results[dateStr]) ? results[dateStr] : [];
     const alreadyDone = existingList.some(r => r.status === 'ok');
     const isOldSchema =
-      alreadyDone && !existingList.some(r => r.mountain_weather !== undefined || r.cloud_pattern !== undefined);
+      alreadyDone && !existingList.some(r => r.cloud_pattern !== undefined);
+    const isUpToDateV3 =
+      alreadyDone &&
+      existingList
+        .filter(r => r.status === 'ok')
+        .every(r => Number(r.prompt_v || 0) >= CURRENT_PROMPT_VERSION);
 
     let allowedSlots = null; // null = 全スロット対象
+    let upgradePriority = 9;
     if (isRecheckOvercast) {
       if (!alreadyDone) continue;
       allowedSlots = new Set();
@@ -539,6 +476,10 @@ async function main() {
       if (allowedSlots.size === 0) continue;
     } else if (isRecheckOld) {
       if (!isOldSchema) continue;
+    } else if (isUpgrade) {
+      if (isUpToDateV3) continue;
+      // 優先順: 1=未解析, 2=旧スキーマ, 3=11月以降(逆光見本影響大), 4=夏期
+      upgradePriority = !alreadyDone ? 1 : isOldSchema ? 2 : dateStr >= '2026-11-01' ? 3 : 4;
     } else if (alreadyDone && !isForce && !isClear) {
       continue;
     }
@@ -562,6 +503,7 @@ async function main() {
 
     pendingPlans.push({
       dateStr,
+      upgradePriority,
       imgs: allowedSlots ? imgs.filter(it => allowedSlots.has(it.hourSlot)) : imgs,
       slotMap,
       validCount,
@@ -569,6 +511,27 @@ async function main() {
       slotCount: slotMap.size,
       isPartialSlotUpdate: Boolean(allowedSlots),
     });
+  }
+
+  if (isUpgrade) {
+    pendingPlans.sort((a, b) => a.upgradePriority - b.upgradePriority || a.dateStr.localeCompare(b.dateStr));
+  }
+
+  // --max-requests 指定時は、上限内に収まる日単位のバッチへ安全にトリミング
+  let trimmedByMaxRequests = false;
+  if (maxRequests !== null && pendingPlans.length > 0) {
+    const capped = [];
+    let accReqs = 0;
+    for (const p of pendingPlans) {
+      if (capped.length > 0 && accReqs + p.slotCount > maxRequests) {
+        trimmedByMaxRequests = true;
+        break;
+      }
+      capped.push(p);
+      accReqs += p.slotCount;
+    }
+    pendingPlans.length = 0;
+    pendingPlans.push(...capped);
   }
 
   const totalDates = pendingPlans.length;
@@ -579,23 +542,25 @@ async function main() {
 
   const modeLabel = isClear
     ? '全クリア再解析'
-    : isRecheckOvercast
-      ? '曇天山頂見えピンポイント再判定 (--recheck-overcast)'
-      : isRecheckOld
-        ? '旧スキーマ日のみ再解析 (--recheck-old)'
-        : isForce
-          ? '上書き再解析 (--force)'
-          : '未解析のみ';
+    : isUpgrade
+      ? `v${CURRENT_PROMPT_VERSION}統一アップグレード (--upgrade${maxRequests ? ` / 上限${maxRequests}req` : ''})`
+      : isRecheckOvercast
+        ? '曇天山頂見えピンポイント再判定 (--recheck-overcast)'
+        : isRecheckOld
+          ? '旧スキーマ日のみ再解析 (--recheck-old)'
+          : isForce
+            ? '上書き再解析 (--force)'
+            : '未解析のみ';
 
   console.log('====================================================');
   console.log('📷 利尻山ライブカメラ AI一括解析サマリー');
   console.log(`  モデル優先順   : ${modelChain.join(' -> ')}`);
   console.log(`  課金モード     : ${freeTier ? '無料枠モード (Free Tier / $0記録・RPM保護ウェイト)' : '通常モード (予算上限ガード有効)'}`);
-  console.log(`  快晴見本比較   : ${refMap.size} 地点 (${Array.from(refMap.keys()).join(', ') || 'なし'})`);
+  console.log(`  快晴見本比較   : ${refMap.size} 枚読込（季節別見本自動切替対応）`);
   console.log(`  画像解像度     : ${mediaResolution} (Gemini 4 / 3.8思考: low)`);
   console.log(`  期間フィルタ   : ${fromDate || '最古'} 〜 ${toDate || '最新'}`);
   console.log(`  モード         : ${modeLabel}`);
-  console.log(`  解析対象日数   : ${totalDates} 日`);
+  console.log(`  解析対象日数   : ${totalDates} 日${trimmedByMaxRequests ? '（※--max-requests で今回分を自動区切り）' : ''}`);
   console.log(`  有効画像枚数   : ${totalImages} 枚（破損/暗転除外: ${totalCorrupt} 枚）`);
   console.log(`  APIリクエスト  : ${totalRequests} 回（時間帯別・全方位比較チャンク）`);
   console.log(`  クラウド自動同期: ${isSync ? 'ON (--sync)' : 'OFF'} / GitHub自動push: ${isPush ? 'ON (--push)' : 'OFF'}`);
@@ -616,7 +581,7 @@ async function main() {
     return;
   }
 
-  if ((isForce || isRecheckOvercast || isRecheckOld) && !isClear) {
+  if ((isForce || isUpgrade || isRecheckOvercast || isRecheckOld) && !isClear) {
     try {
       const existingRaw = await fs.readFile(RESULTS_FILE, 'utf-8');
       await fs.writeFile(BACKUP_FILE, existingRaw, 'utf-8');
@@ -637,9 +602,8 @@ async function main() {
 
   for (let i = 0; i < pendingPlans.length; i++) {
     const plan = pendingPlans[i];
-    const seasonMode = getSeasonModeForDate(plan.dateStr);
     console.log(
-      `\n▶ [${i + 1}/${totalDates}] ${plan.dateStr} (${seasonMode}) : ${plan.validCount}枚 / ${plan.slotCount}時間帯`
+      `\n▶ [${i + 1}/${totalDates}] ${plan.dateStr} : ${plan.validCount}枚 / ${plan.slotCount}時間帯`
     );
 
     const dateResults = [];
@@ -653,7 +617,6 @@ async function main() {
           visibility: 'camera_error',
           visible_elevation_m: 0,
           bc_field_status: 'whiteout',
-          snow_line: 'none',
           reason: `ファイルサイズ異常(${item.sizeBytes}B)のためカメラ障害として除外`,
           status: 'camera_error',
         });
@@ -672,7 +635,6 @@ async function main() {
           spec,
           refMap,
           dateStr: plan.dateStr,
-          seasonMode,
           hourSlot: slot,
           slotImages,
           modelChain,
@@ -703,8 +665,9 @@ async function main() {
           `  ✅ ${slot}時 (${slotImages.length}枚) [${res.usedModel}] in:${inTok} out:${outTok} think:${thTok} | +$${res.requestCostUsd.toFixed(5)} (月累計 $${res.monthlyTotalUsd.toFixed(4)})`
         );
 
+        // 無料枠 (5 RPM = 12秒/回) 保護のため、処理時間を考慮して安全ウェイトを確保
         if (s + 1 < sortedSlots.length) {
-          await new Promise(r => setTimeout(r, freeTier ? 4500 : 400));
+          await new Promise(r => setTimeout(r, freeTier ? 8000 : 400));
         }
       } catch (err) {
         if (isBudgetExceededError(err)) {

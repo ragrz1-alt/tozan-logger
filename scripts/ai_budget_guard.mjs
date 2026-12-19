@@ -5,9 +5,11 @@ export const DEFAULT_MONTHLY_BUDGET_USD = 8.5;
 const USAGE_FILE_NAME = '.ai-usage-budget.json';
 
 const MODEL_PRICING_MAP = {
+  'gemini-4-helium': { inputPer1M: 1.5, cachedInputPer1M: 0.075, outputPer1M: 7.5 },
   'gemini-4-hydrogen': { inputPer1M: 1.5, cachedInputPer1M: 0.075, outputPer1M: 7.5 },
+  'gemini-4-neon': { inputPer1M: 3.0, cachedInputPer1M: 0.3, outputPer1M: 15.0 },
   'gemini-4-argon': { inputPer1M: 3.0, cachedInputPer1M: 0.3, outputPer1M: 15.0 },
-  'gemini-4-carbon': { inputPer1M: 5.0, cachedInputPer1M: 0.5, outputPer1M: 25.0 },
+  'gemini-4-carbon': { inputPer1M: 4.0, cachedInputPer1M: 0.4, outputPer1M: 20.0 },
   'gemini-3.8-flash': { inputPer1M: 0.75, cachedInputPer1M: 0.075, outputPer1M: 3.75 },
   'gemini-3.7-flash': { inputPer1M: 0.5, cachedInputPer1M: 0.05, outputPer1M: 3.0 },
   'gemini-3.6-flash': { inputPer1M: 0.5, cachedInputPer1M: 0.05, outputPer1M: 3.0 },

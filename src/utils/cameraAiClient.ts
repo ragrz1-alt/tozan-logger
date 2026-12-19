@@ -1,8 +1,6 @@
 import {
   type ImageAnalysis,
   type CameraId,
-  type SeasonMode,
-  getSeasonModeForDate,
   getTargetHoursForDate,
 } from '../hooks/useCameraAnalysis';
 import { getCamImageUrl } from './camUrl';
@@ -19,6 +17,13 @@ import {
   resolveGeminiApiKey,
 } from './aiBudgetGuard';
 import cameraPromptSpec from './cameraPromptSpec.json';
+import {
+  CURRENT_PROMPT_VERSION,
+  normalizeImageAnalysis,
+  selectReferenceImagePath,
+} from './cameraAnalysisCore';
+
+export { CURRENT_PROMPT_VERSION, normalizeImageAnalysis };
 
 export interface CameraLocationDef {
   id: CameraId;
@@ -28,6 +33,7 @@ export interface CameraLocationDef {
   color: string;
   isCore: boolean;
   referenceImage?: string;
+  winterReferenceImage?: string;
   viewGuide?: string;
 }
 
@@ -35,9 +41,9 @@ export const CAMERA_LOCATIONS: CameraLocationDef[] =
   cameraPromptSpec.locations as CameraLocationDef[];
 
 export const CAMERA_MODELS = [
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (推奨: 高精度・思考Low省コスト)' },
-  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (無料枠安定・高精度)' },
-  { id: 'gemini-3.7-flash', label: 'Gemini 3.7 Flash (予備)' },
+  { id: 'gemini-4-helium', label: 'Gemini 4 Helium (推奨: 最新・無料枠対応・高精度)' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (無料枠対応・安定高精度)' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (無料枠対応・バックアップ)' },
 ];
 
 const STRICT_SYSTEM_PROMPT = cameraPromptSpec.systemPrompt;
@@ -169,121 +175,39 @@ async function fetchCamImageAsBase64(
 
 export type CameraMediaResolution = 'MEDIA_RESOLUTION_MEDIUM' | 'MEDIA_RESOLUTION_HIGH';
 
-/**
- * AI解析結果1件の物理的整合性・スキーマ互換性を正規化する
- */
-export function normalizeImageAnalysis(raw: ImageAnalysis): ImageAnalysis {
-  const res: ImageAnalysis = { ...raw };
-
-  if (res.visibility === 'camera_error') {
-    res.is_sunny = false;
-    res.summit_visible = false;
-    res.cloud_cover = -1;
-    res.visible_elevation_m = 0;
-    res.bc_field_status = 'whiteout';
-    res.snow_line = 'none';
-    res.status = 'camera_error';
-    return res;
-  }
-
-  if (typeof res.cloud_cover === 'number' && res.cloud_cover >= 0) {
-    res.cloud_cover = Math.max(0, Math.min(10, Math.round(res.cloud_cover)));
-  }
-
-  if (res.cloud_pattern === 'full_overcast') {
-    res.summit_visible = false;
-    res.visibility = 'foggy';
-    res.visible_elevation_m = 0;
-    res.bc_field_status = 'whiteout';
-  }
-
-  if (res.summit_visible === true) {
-    // 高曇り(high_clouds)を含め、山頂ピーク視認可能時はすべて 'clear' に統一
-    res.visibility = 'clear';
-    res.visible_elevation_m = 1700;
-    res.bc_field_status = 'alpine_clear';
-    if (!res.mountain_weather) {
-      res.mountain_weather = res.cloud_pattern === 'high_clouds' ? 'high_overcast' : 'clear';
-    }
-  } else {
-    if (res.visibility === 'clear') {
-      res.visibility = 'cloudy';
-    }
-    if (
-      res.visibility === 'cloudy' &&
-      res.reason &&
-      (res.reason.includes('山全体が雲に隠れ') ||
-        res.reason.includes('山は全く見え') ||
-        res.reason.includes('山体が見え'))
-    ) {
-      res.visibility = 'foggy';
-    }
-
-    if (res.visibility === 'foggy') {
-      if (!res.visible_elevation_m || res.visible_elevation_m >= 1000) {
-        res.visible_elevation_m = 0;
-        res.bc_field_status = 'whiteout';
-      } else if (res.visible_elevation_m === 500) {
-        res.bc_field_status = 'treeline_only';
-      }
-    } else if (res.visibility === 'cloudy') {
-      if (res.visible_elevation_m === 1700 || !res.visible_elevation_m) {
-        res.visible_elevation_m = 1000;
-        res.bc_field_status = 'mid_mountain_ok';
-      } else if (res.visible_elevation_m === 500) {
-        res.bc_field_status = 'treeline_only';
-      } else if (res.visible_elevation_m === 0) {
-        res.bc_field_status = 'whiteout';
-      } else {
-        res.bc_field_status = 'mid_mountain_ok';
-      }
-    }
-  }
-
-  res.status = 'ok';
-  return res;
-}
-
 const LOCATION_BY_ID = new Map(CAMERA_LOCATIONS.map(loc => [loc.id, loc]));
 const REFERENCE_IMAGE_CACHE = new Map<string, { data: string; mimeType: string } | null>();
 
 async function getReferenceImageForCamera(
-  camId: CameraId
+  camId: CameraId,
+  targetDate: string
 ): Promise<{ data: string; mimeType: string } | null> {
-  if (REFERENCE_IMAGE_CACHE.has(camId)) {
-    return REFERENCE_IMAGE_CACHE.get(camId) ?? null;
-  }
   const loc = LOCATION_BY_ID.get(camId);
-  if (!loc?.referenceImage) {
-    REFERENCE_IMAGE_CACHE.set(camId, null);
-    return null;
+  const refRelPath = selectReferenceImagePath(loc, targetDate);
+  if (!refRelPath) return null;
+  if (REFERENCE_IMAGE_CACHE.has(refRelPath)) {
+    return REFERENCE_IMAGE_CACHE.get(refRelPath) ?? null;
   }
-  const fetched = await fetchCamImageAsBase64(loc.referenceImage);
+  const fetched = await fetchCamImageAsBase64(refRelPath);
   const value = !fetched.isMissing && fetched.data
     ? { data: fetched.data, mimeType: fetched.mimeType || 'image/jpeg' }
     : null;
-  REFERENCE_IMAGE_CACHE.set(camId, value);
+  REFERENCE_IMAGE_CACHE.set(refRelPath, value);
   return value;
 }
 
 async function analyzeImageChunk(
   targetDate: string,
-  seasonMode: SeasonMode,
   hourSlot: string,
   chunkImages: { fileName: string; data: string; mimeType: string }[],
   apiKey: string,
   preferredModel: string,
   mediaResolution: CameraMediaResolution = 'MEDIA_RESOLUTION_HIGH'
 ): Promise<{ items: ImageAnalysis[]; usedModel: string }> {
-  const seasonLabel =
-    seasonMode === 'winter_bc'
-      ? '冬山・バックカントリー期（11〜4月：山頂露出に加え、中腹1,000mオープンバーンや森林限界500mの視界高度・積雪ラインを重視）'
-      : '夏山・登山観光期（5〜10月：全天雲量・雲底高度と1,721m山頂ピーク露出、高曇り含む山の天候・視界を重視）';
-
   const resolvedRefs = await Promise.all(
     chunkImages.map(async img => {
       const camId = img.fileName.replace(/^\d{2}_/, '').replace(/\.[^.]+$/, '') as CameraId;
-      return { camId, ref: await getReferenceImageForCamera(camId) };
+      return { camId, ref: await getReferenceImageForCamera(camId, targetDate) };
     })
   );
   const hasAnyRef = resolvedRefs.some(x => x.ref !== null);
@@ -291,8 +215,8 @@ async function analyzeImageChunk(
   const parts: Array<Record<string, unknown>> = [
     {
       text: hasAnyRef
-        ? `対象日時: ${targetDate} ${hourSlot}:00頃（${seasonLabel}）\n各地点ごとに【快晴見本（1,721m山頂ピーク基準）】と【今回の判定対象】の2枚を並べて提示します。見本の1,721m最高峰ピークと直接比較し、各 fileName ごとにJSON配列で判定結果を返してください（見本画像は出力に含めないこと）。`
-        : `対象日時: ${targetDate} ${hourSlot}:00頃（${seasonLabel}）\n同一時刻の全方位ライブカメラ画像（${chunkImages.length}地点）を比較し、空の雲量と山の視界を切り分けて各 fileName ごとにJSON配列で返してください。`,
+        ? `対象日時: ${targetDate} ${hourSlot}:00頃（通年統一基準：空の雲量・1,721m山頂ピーク視認・視界上限高度を判定）\n各地点ごとに【快晴見本（1,721m山頂ピーク基準）】と【今回の判定対象】の2枚を並べて提示します。見本の1,721m最高峰ピークと直接比較し、各 fileName ごとにJSON配列で判定結果を返してください（見本画像は出力に含めないこと）。`
+        : `対象日時: ${targetDate} ${hourSlot}:00頃（通年統一基準：空の雲量・1,721m山頂ピーク視認・視界上限高度を判定）\n同一時刻の全方位ライブカメラ画像（${chunkImages.length}地点）を比較し、空の雲量と山の視界を切り分けて各 fileName ごとにJSON配列で返してください。`,
     },
   ];
   for (let i = 0; i < chunkImages.length; i++) {
@@ -367,7 +291,11 @@ async function analyzeImageChunk(
 
       const cleanText = rawText.replace(/```json|```/g, '').trim();
       const resultJson: ImageAnalysis[] = JSON.parse(cleanText);
-      const normalized = resultJson.map(normalizeImageAnalysis);
+      const normalized = resultJson.map(item => ({
+        ...normalizeImageAnalysis(item),
+        prompt_v: CURRENT_PROMPT_VERSION,
+        modelUsed: modelName,
+      }));
 
       return { items: normalized, usedModel: modelName };
     } catch (err: unknown) {
@@ -395,7 +323,6 @@ export async function analyzeSingleDateWithAi(
 ): Promise<{ results: ImageAnalysis[]; usedModel: string }> {
   const { history, preferredModel, mediaResolution = 'MEDIA_RESOLUTION_HIGH' } = options;
   const targetHours = getTargetHoursForDate(targetDate);
-  const seasonMode = getSeasonModeForDate(targetDate);
   const dayRec = history?.records?.[targetDate];
 
   const relPaths: string[] = [];
@@ -441,7 +368,6 @@ export async function analyzeSingleDateWithAi(
         visibility: 'missing',
         visible_elevation_m: 0,
         bc_field_status: 'whiteout',
-        snow_line: 'none',
         reason: '画像未記録のため解析スキップ',
         status: 'missing',
       });
@@ -465,7 +391,6 @@ export async function analyzeSingleDateWithAi(
         visibility: 'camera_error',
         visible_elevation_m: 0,
         bc_field_status: 'whiteout',
-        snow_line: 'none',
         reason: `カメラ障害・暗転のため統計から除外 (${check.reason})`,
         status: 'camera_error',
       });
@@ -511,7 +436,6 @@ export async function analyzeSingleDateWithAi(
 
     const { items, usedModel } = await analyzeImageChunk(
       targetDate,
-      seasonMode,
       slot,
       chunk,
       apiKey,
