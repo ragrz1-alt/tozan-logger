@@ -102,9 +102,15 @@ export const MonthlyAIAnalysisModal: React.FC<MonthlyAIAnalysisModalProps> = ({
   };
 
   const titleLabel =
-    analysisData.month !== null
-      ? `${analysisData.year}年${analysisData.month}月 AI総合解析レポート`
-      : `${analysisData.year}年 シーズン通期(6〜9月) AI総合解析レポート`;
+    analysisData.month === null
+      ? `${analysisData.year}年 コア夏山(6〜9月) AI総合解析レポート`
+      : analysisData.month === -3
+      ? `${analysisData.year}年 公式夏期(6〜10月) AI総合解析レポート`
+      : analysisData.month === -1
+      ? `${analysisData.year}年 秋冬春期(10〜5月) AI総合解析レポート`
+      : analysisData.month === -2
+      ? `${analysisData.year}年 年間通期(1〜12月) AI総合解析レポート`
+      : `${analysisData.year}年${analysisData.month}月 AI総合解析レポート`;
 
   return createPortal(
     <div

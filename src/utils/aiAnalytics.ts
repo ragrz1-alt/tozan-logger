@@ -28,7 +28,7 @@ import {
 
 export interface AIAnalysisRequest {
   year: string;
-  month: number | null; // null: 6〜9月夏山通期, -1: 10〜5月秋冬春期, -2: 1〜12月年間通期, 1..12: 各月
+  month: number | null; // null: 6〜9月コア夏山期, -3: 6〜10月公式夏期(撤去日まで), -1: 10〜5月秋冬春期, -2: 1〜12月年間通期, 1..12: 各月
   courseName?: string;
   selectedCourse?: string;
   totalEnter: number;
@@ -294,8 +294,12 @@ export function isDateMatchingPeriod(dateStr: string, year: string, month: numbe
   if (year !== 'all' && !dateStr.startsWith(year)) return false;
   const m = parseInt(dateStr.substring(5, 7), 10);
   if (month === null) {
-    // 夏山シーズン通期 (6〜9月)
+    // コア夏山シーズン (6〜9月・固定122日間)
     return m >= 6 && m <= 9;
+  }
+  if (month === -3) {
+    // 公式夏期集計 (6〜10月・撤去日まで含む長期比較基準)
+    return m >= 6 && m <= 10;
   }
   if (month === -1) {
     // 秋冬春・オフシーズン期 (10〜12月 または 1〜5月)
@@ -325,7 +329,9 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
   const yearLabel = year === 'all' ? '全年度' : `${year}年`;
   const periodLabel =
     month === null
-      ? `${yearLabel} 夏山シーズン通期(6〜9月)`
+      ? `${yearLabel} コア夏山期(6〜9月・固定期間)`
+      : month === -3
+      ? `${yearLabel} 公式夏期(6〜10月・撤去日まで含む)`
       : month === -1
       ? `${yearLabel} 秋冬春期(10〜5月・気象×カメラ解析)`
       : month === -2
@@ -355,11 +361,13 @@ export function buildPeriodFactSheet(data: AIAnalysisRequest): PeriodFactSheet {
   extraDateCandidates.forEach(dStr => {
     if (dStr > todayJst) return; // 未来日は除外
     if (!dailyMap[dStr] && isDateMatchingPeriod(dStr, year, month)) {
-      // 夏山通期(month === null)でカウンターログがある年度はカウンター稼働期間を優先し、
+      // 夏山通期(month === null: 6〜9月 / month === -3: 6〜10月)でカウンターログがある年度はカウンター稼働期間を優先し、
       // 10月以降やカメラ解析実施日・指定月選択時は気象/カメラ日を含める
+      const isSummerRange = month === null || month === -3;
       const hasCam = cameraAnalysis[dStr] && cameraAnalysis[dStr].some(c => c.status === 'ok');
       const m = parseInt(dStr.substring(5, 7), 10);
-      if (hasCam || month !== null || m < 6 || m > 9 || dailyEntries.length === 0) {
+      const inSeasonMonths = month === -3 ? m >= 6 && m <= 10 : m >= 6 && m <= 9;
+      if (hasCam || !isSummerRange || !inSeasonMonths || dailyEntries.length === 0) {
         dailyMap[dStr] = { date: dStr, enter: 0, exit: 0 };
       }
     }

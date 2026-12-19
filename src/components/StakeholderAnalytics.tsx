@@ -29,7 +29,7 @@ interface StakeholderAnalyticsProps {
 
 type MainTabType = 'overview' | 'demand' | 'risk' | 'weather';
 
-const WINTER_MONTH_KEYS = ['10', 'winter', 'year', '11', '12', '1', '2', '3', '4', '5'];
+const WINTER_MONTH_KEYS = ['winter', 'year', '11', '12', '1', '2', '3', '4', '5'];
 
 const getSunlightZone = (monthFilter: string) => {
   if (monthFilter === '6') {
@@ -68,13 +68,31 @@ const getSunlightZone = (monthFilter: string) => {
       desc: '9月（秋山期）：17時台で日没となるため早出・早期下山が必須',
     };
   }
+  if (monthFilter === '10') {
+    return {
+      sunriseX: '05:00',
+      sunsetX: '16:00',
+      sunriseText: '05:45頃',
+      sunsetText: '16:35頃',
+      desc: '10月（閉山・撤去期）：日没16時台半ば・積雪/凍結に厳重注意',
+    };
+  }
+  if (monthFilter === 'official') {
+    return {
+      sunriseX: '03:00',
+      sunsetX: '18:00',
+      sunriseText: '04:35頃',
+      sunsetText: '18:20頃',
+      desc: '公式夏期（6〜10月・撤去日まで）：長期比較基準（日没は6月19:20→10月16:35頃）',
+    };
+  }
   if (WINTER_MONTH_KEYS.includes(monthFilter)) {
     return {
       sunriseX: '06:00',
       sunsetX: '16:00',
       sunriseText: '06:15頃',
       sunsetText: '16:30頃',
-      desc: '秋〜冬期（10〜5月）：短日照帯・気象×ライブカメラ観測期間',
+      desc: '秋冬春期（11〜5月）：短日照帯・気象×ライブカメラ観測期間',
     };
   }
   return {
@@ -82,7 +100,7 @@ const getSunlightZone = (monthFilter: string) => {
     sunsetX: '18:00',
     sunriseText: '04:25頃',
     sunsetText: '18:40頃',
-    desc: '夏山シーズン平均（6〜9月）：標準日照帯（04:25頃 日出 / 18:40頃 日没）',
+    desc: 'コア夏山期（6〜9月・固定122日間）：標準日照帯（04:25頃 日出 / 18:40頃 日没）',
   };
 };
 
@@ -108,9 +126,11 @@ function buildFilteredDaily(
   extraDates.forEach(dStr => {
     if (dStr > todayJst) return;
     if (!map[dStr] && isDateMatchingPeriod(dStr, year, monthCode)) {
+      const isSummerRange = monthCode === null || monthCode === -3;
       const hasCam = cameraAnalysis[dStr] && cameraAnalysis[dStr].some(c => c.status === 'ok');
       const m = parseInt(dStr.substring(5, 7), 10);
-      if (hasCam || monthCode !== null || m < 6 || m > 9) {
+      const inSeasonMonths = monthCode === -3 ? m >= 6 && m <= 10 : m >= 6 && m <= 9;
+      if (hasCam || !isSummerRange || !inSeasonMonths) {
         map[dStr] = { date: dStr, enter: 0, exit: 0, total: 0 };
       }
     }
@@ -132,7 +152,7 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
   const [demandMode, setDemandMode] = useState<DemandSubMode>('forecast');
   const [targetCourse, setTargetCourse] = useState<'all' | 'oshidomari' | 'kutsugata'>('all');
   const [targetYear, setTargetYear] = useState<string>(defaultYear);
-  const [targetMonth, setTargetMonth] = useState<string>('all');
+  const [targetMonth, setTargetMonth] = useState<string>('official');
 
   const courseName =
     targetCourse === 'oshidomari'
@@ -141,8 +161,9 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
       ? '沓形コース'
       : '利尻山 全体合算';
 
-  // null: 6〜9月夏山通期, -1: 10〜5月秋冬春期, -2: 1〜12月年間通期, 1..12: 各月
+  // -3: 6〜10月公式夏期(撤去日まで), null: 6〜9月コア夏山期, -1: 10〜5月秋冬春期, -2: 1〜12月年間通期, 1..12: 各月
   const activeMonthForSheet: number | null = useMemo(() => {
+    if (targetMonth === 'official') return -3;
     if (targetMonth === 'all') return null;
     if (targetMonth === 'winter') return -1;
     if (targetMonth === 'year') return -2;
@@ -150,7 +171,8 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
   }, [targetMonth]);
 
   const periodDisplayBadge = useMemo(() => {
-    if (targetMonth === 'all') return '夏山（6〜9月）';
+    if (targetMonth === 'official') return '公式夏期（6〜10月）';
+    if (targetMonth === 'all') return 'コア夏山（6〜9月）';
     if (targetMonth === 'winter') return '秋冬春（10〜5月）';
     if (targetMonth === 'year') return '年間（1〜12月）';
     return `${targetMonth}月`;
@@ -159,7 +181,7 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
   const handleTabChange = (nextTab: MainTabType) => {
     setActiveTab(nextTab);
     if (nextTab !== 'weather' && WINTER_MONTH_KEYS.includes(targetMonth)) {
-      setTargetMonth('all');
+      setTargetMonth('official');
     }
   };
 
@@ -414,11 +436,13 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
               }}
             >
               {[
-                { id: 'all', label: '夏山' },
-                { id: '6', label: '6月' },
-                { id: '7', label: '7月' },
-                { id: '8', label: '8月' },
-                { id: '9', label: '9月' },
+                { id: 'official', label: '公式(6-10)', minWidth: '88px' },
+                { id: 'all', label: 'コア(6-9)', minWidth: '80px' },
+                { id: '6', label: '6月', minWidth: '50px' },
+                { id: '7', label: '7月', minWidth: '50px' },
+                { id: '8', label: '8月', minWidth: '50px' },
+                { id: '9', label: '9月', minWidth: '50px' },
+                { id: '10', label: '10月', minWidth: '54px' },
               ].map(m => {
                 const active = targetMonth === m.id;
                 return (
@@ -427,10 +451,10 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
                     type="button"
                     onClick={() => setTargetMonth(m.id)}
                     style={{
-                      minWidth: '58px',
+                      minWidth: m.minWidth,
                       height: '32px',
-                      padding: '0 0.55rem',
-                      fontSize: '0.86rem',
+                      padding: '0 0.5rem',
+                      fontSize: '0.84rem',
                       fontWeight: 700,
                       borderRadius: '6px',
                       border: 'none',
@@ -438,6 +462,7 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
                       textAlign: 'center',
                       backgroundColor: active ? '#2563eb' : 'transparent',
                       color: active ? '#fff' : 'var(--text-primary)',
+                      whiteSpace: 'nowrap',
                     }}
                   >
                     {m.label}
@@ -518,10 +543,9 @@ export const StakeholderAnalytics: React.FC<StakeholderAnalyticsProps> = ({
                   flexShrink: 0,
                 }}
               >
-                <option value="">通年・冬期を選択…</option>
+                <option value="">冬期・年間を選択…</option>
                 <option value="year">年間通期 (1〜12月)</option>
                 <option value="winter">秋冬春期 (10〜5月)</option>
-                <option value="10">10月</option>
                 <option value="11">11月</option>
                 <option value="12">12月</option>
                 <option value="1">1月</option>

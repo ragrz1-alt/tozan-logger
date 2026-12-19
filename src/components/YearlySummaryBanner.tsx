@@ -42,18 +42,55 @@ export const YearlySummaryBanner: React.FC<YearlySummaryBannerProps> = ({
 }) => {
   const [isAIModalOpen, setIsAIModalOpen] = useState(false);
 
-  // メイン登山シーズン (6月〜9月) で統一集計（10月データがある場合も含めつつ利用解析と整合）
-  const yearEntries = entries.filter(e => {
-    const d = e.date || e.dateStr || '';
-    if (!d.startsWith(year)) return false;
-    const m = parseInt(d.substring(5, 7), 10);
-    return m >= 6 && m <= 10;
-  });
+  // 公式夏期 (6月〜10月・撤去日まで含む) で集計（2003年〜の長期比較基準に統一）
+  const yearEntries = entries
+    .filter(e => {
+      const d = e.date || e.dateStr || '';
+      if (!d.startsWith(year)) return false;
+      const m = parseInt(d.substring(5, 7), 10);
+      return m >= 6 && m <= 10;
+    })
+    .sort((a, b) => (a.date || a.dateStr || '').localeCompare(b.date || b.dateStr || ''));
   if (yearEntries.length === 0) return null;
 
   const totalEnter = yearEntries.reduce((sum, e) => sum + (e.enter || 0), 0);
   const daysCount = yearEntries.length;
   const avgEnter = daysCount > 0 ? Math.round(totalEnter / daysCount) : 0;
+
+  const firstDateStr = yearEntries[0].date || yearEntries[0].dateStr || '';
+  const lastDateStr = yearEntries[yearEntries.length - 1].date || yearEntries[yearEntries.length - 1].dateStr || '';
+  const hasOctData = yearEntries.some(e => {
+    const d = e.date || e.dateStr || '';
+    return parseInt(d.substring(5, 7), 10) === 10;
+  });
+
+  // 補助指標：6〜9月 固定コア期（122日間・撤去日ブレ除外）
+  const coreEntries = yearEntries.filter(e => {
+    const d = e.date || e.dateStr || '';
+    const m = parseInt(d.substring(5, 7), 10);
+    return m >= 6 && m <= 9;
+  });
+  const coreTotalEnter = coreEntries.reduce((sum, e) => sum + (e.enter || 0), 0);
+  const octTotalEnter = totalEnter - coreTotalEnter;
+
+  const prevCoreEntries = prevYearEntries.filter(e => {
+    const d = e.date || e.dateStr || '';
+    const m = parseInt(d.substring(5, 7), 10);
+    return m >= 6 && m <= 9;
+  });
+  const corePrevTotalEnter = prevCoreEntries.reduce((sum, e) => sum + (e.enter || 0), 0);
+  const coreDiffEnter = coreTotalEnter - corePrevTotalEnter;
+  const coreDiffPercent =
+    corePrevTotalEnter > 0 ? ((coreDiffEnter / corePrevTotalEnter) * 100).toFixed(1) : null;
+  const isCoreIncrease = coreDiffEnter >= 0;
+
+  const sortedPrevEntries = [...prevYearEntries].sort((a, b) =>
+    (a.date || a.dateStr || '').localeCompare(b.date || b.dateStr || '')
+  );
+  const prevLastDateStr =
+    sortedPrevEntries.length > 0
+      ? sortedPrevEntries[sortedPrevEntries.length - 1].date || sortedPrevEntries[sortedPrevEntries.length - 1].dateStr || ''
+      : '';
 
   let peakEntry = yearEntries[0];
   for (const e of yearEntries) {
@@ -280,7 +317,7 @@ export const YearlySummaryBanner: React.FC<YearlySummaryBannerProps> = ({
                 lineHeight: 1.2,
               }}
             >
-              {year}年 シーズン 入山者数 総合サマリー
+              {year}年 公式夏期（6〜10月）入山者数 サマリー
             </h2>
           </div>
         </div>
@@ -337,7 +374,8 @@ export const YearlySummaryBanner: React.FC<YearlySummaryBannerProps> = ({
           >
             <Calendar size={15} style={{ color: 'var(--accent-primary)' }} />
             <span>
-              計測期間: {year}年 (全 {daysCount} 日間)
+              計測期間: {formatPeakDate(firstDateStr)}〜{formatPeakDate(lastDateStr)} (全 {daysCount} 日間)
+              {hasOctData ? ' ※10月は撤去日まで' : ''}
             </span>
           </div>
         </div>
@@ -360,10 +398,10 @@ export const YearlySummaryBanner: React.FC<YearlySummaryBannerProps> = ({
           <AlertTriangle size={22} style={{ color: '#f59e0b', flexShrink: 0, marginTop: '2px' }} />
           <div>
             <div style={{ fontSize: '0.92rem', fontWeight: 800, color: '#d97706', marginBottom: '0.25rem' }}>
-              ⚠️ シーズン期間（6月〜9月）に一部データの欠測・空白期間があります
+              ⚠️ コア期間（6/1〜9/30）に一部データの欠測・空白期間があります
             </div>
             <div style={{ fontSize: '0.84rem', lineHeight: 1.5, color: 'var(--text-secondary)' }}>
-              この年は <strong style={{ color: 'var(--text-primary)' }}>【欠測期間: {missingPeriodText} （シーズン計 {seasonMissingDates.length} 日間未計測）】</strong> が含まれています。
+              この年は <strong style={{ color: 'var(--text-primary)' }}>【欠測期間: {missingPeriodText} （コア期間計 {seasonMissingDates.length} 日間未計測）】</strong> が含まれています。
               記載の総入山者数は <strong style={{ color: '#d97706' }}>計測が稼働していた期間のみの合計数値（参考値）</strong> であり、実際の年間入山者は記載数値より多い点にご注意ください。
             </div>
           </div>
@@ -392,7 +430,7 @@ export const YearlySummaryBanner: React.FC<YearlySummaryBannerProps> = ({
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
             <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-              シーズン 総入山者数
+              公式夏期 総入山者数 (6〜10月)
             </span>
             <Users size={18} style={{ color: '#10b981' }} />
           </div>
@@ -432,7 +470,7 @@ export const YearlySummaryBanner: React.FC<YearlySummaryBannerProps> = ({
                   fontSize: '0.78rem',
                 }}
               >
-                前年同期比 {isIncrease ? '+' : '▲'}
+                前年同期間比{prevLastDateStr && prevLastDateStr.substring(5) < '10-31' ? ` (〜${formatPeakDate(prevLastDateStr)})` : ''} {isIncrease ? '+' : '▲'}
                 {Math.abs(diffEnter)}人 ({isIncrease ? '+' : ''}
                 {diffPercent}%)
               </span>
@@ -454,6 +492,31 @@ export const YearlySummaryBanner: React.FC<YearlySummaryBannerProps> = ({
               </span>
             )}
           </div>
+          {hasOctData && (
+            <div
+              style={{
+                fontSize: '0.74rem',
+                color: 'var(--text-secondary)',
+                marginTop: '0.45rem',
+                paddingTop: '0.4rem',
+                borderTop: '1px dashed var(--border-color)',
+                lineHeight: 1.45,
+              }}
+            >
+              <div>
+                うち10月分: <strong>{formatNumber(octTotalEnter)}人</strong>
+              </div>
+              <div>
+                6〜9月固定期: <strong>{formatNumber(coreTotalEnter)}人</strong>
+                {corePrevTotalEnter > 0 && coreDiffPercent !== null && (
+                  <span style={{ marginLeft: '0.3rem', color: isCoreIncrease ? '#059669' : '#dc2626', fontWeight: 700 }}>
+                    ({isCoreIncrease ? '+' : ''}
+                    {coreDiffPercent}%)
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         <div
@@ -576,7 +639,7 @@ export const YearlySummaryBanner: React.FC<YearlySummaryBannerProps> = ({
         onClose={() => setIsAIModalOpen(false)}
         analysisData={{
           year,
-          month: null,
+          month: -3,
           courseName,
           selectedCourse,
           totalEnter,
