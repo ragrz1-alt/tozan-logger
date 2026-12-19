@@ -12,6 +12,38 @@ export function InactiveCamerasNotice<T extends { id: string; name: string }>({
 }: InactiveCamerasNoticeProps<T>) {
   if (!items || items.length === 0) return null;
 
+  if (compact) {
+    return (
+      <div
+        style={{
+          marginTop: '0.65rem',
+          fontSize: '0.73rem',
+          color: 'var(--text-secondary)',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: '0.45rem',
+        }}
+      >
+        <span style={{ fontWeight: 600 }}>休止・調整中:</span>
+        {items.map(item => (
+          <span
+            key={item.camera.id}
+            title={`${item.reasonText}${item.lastValidAt ? `（最終取得: ${item.lastValidAt}）` : ''}`}
+            style={{
+              padding: '0.1rem 0.45rem',
+              borderRadius: '4px',
+              backgroundColor: 'var(--bg-secondary)',
+              border: '1px solid var(--border-color)',
+            }}
+          >
+            {item.camera.name}
+          </span>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <div
       style={{

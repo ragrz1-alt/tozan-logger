@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { format, parseISO } from 'date-fns';
+import { ja } from 'date-fns/locale';
 import {
-  Sun,
   RefreshCw,
   CheckCircle2,
   Play,
   Square,
-  Eye,
   ChevronLeft,
   ChevronRight,
   SlidersHorizontal,
@@ -13,22 +13,15 @@ import {
   VideoOff,
   Maximize2,
   X,
-  Mountain,
-  Snowflake,
-  Clock,
 } from 'lucide-react';
 import {
   useCameraAnalysis,
   type ImageAnalysis,
-  type SeasonMode,
-  type BcFieldStatus,
   type SnowLineStatus,
   evaluateDailyCameraVisibility,
   persistCameraAnalysisResults,
-  getSeasonModeForDate,
   getTargetHoursForDate,
   getEffectiveElevation,
-  estimateEastAspectElevation,
   isValidCameraAnalysis,
 } from '../hooks/useCameraAnalysis';
 import { fetchWeatherData, type WeatherData } from '../utils/weatherApi';
@@ -48,14 +41,13 @@ import {
 } from '../utils/cameraAiClient';
 import { InactiveCamerasNotice } from './InactiveCamerasNotice';
 import { CameraAiAdminPanel } from './CameraAiAdminPanel';
-import { CameraAiSummaryCards } from './CameraAiSummaryCards';
 import { CameraAiMatrixTable } from './CameraAiMatrixTable';
 
 export interface LiveCamPoCPanelProps {
   isAdmin?: boolean;
 }
 
-function getVisibilityBadge(
+function getSingleStatusPill(
   vis: string,
   summitVisible?: boolean,
   mountainWeather?: string,
@@ -64,82 +56,30 @@ function getVisibilityBadge(
   switch (vis) {
     case 'clear':
       if (mountainWeather === 'high_overcast' || cloudPattern === 'high_clouds') {
-        return (
-          <span style={{ backgroundColor: '#0ea5e9', color: '#fff', padding: '0.16rem 0.48rem', borderRadius: '4px', fontSize: '0.73rem', fontWeight: 'bold' }}>
-            ⛅ 山頂視界良好(高曇り)
-          </span>
-        );
+        return { label: '高曇り・山頂◯', bg: 'rgba(14, 165, 233, 0.14)', color: '#0369a1' };
       }
-      return (
-        <span style={{ backgroundColor: '#f59e0b', color: '#fff', padding: '0.16rem 0.48rem', borderRadius: '4px', fontSize: '0.73rem', fontWeight: 'bold' }}>
-          ☀️ 山頂快晴
-        </span>
-      );
+      return { label: '山頂視認', bg: 'rgba(16, 185, 129, 0.14)', color: '#047857' };
     case 'cloudy':
-      return (
-        <span style={{ backgroundColor: '#10b981', color: '#fff', padding: '0.16rem 0.48rem', borderRadius: '4px', fontSize: '0.73rem', fontWeight: 'bold' }}>
-          ☁️ {summitVisible === false ? '山頂雲隠れ(中腹視認)' : '曇り'}
-        </span>
-      );
+      return { label: summitVisible === false ? '雲隠れ' : '曇り', bg: 'rgba(100, 116, 139, 0.14)', color: '#334155' };
     case 'foggy':
-      return (
-        <span style={{ backgroundColor: '#cbd5e1', color: '#334155', padding: '0.16rem 0.48rem', borderRadius: '4px', fontSize: '0.73rem', fontWeight: 'bold' }}>
-          🌫️ 山体ガス・不可視
-        </span>
-      );
+      return { label: 'ガス不可視', bg: 'rgba(148, 163, 184, 0.16)', color: '#64748b' };
+    case 'camera_error':
+      return { label: '障害・暗転', bg: 'rgba(245, 158, 11, 0.14)', color: '#b45309' };
     case 'missing':
-      return (
-        <span style={{ backgroundColor: 'rgba(148, 163, 184, 0.25)', color: 'var(--text-secondary)', padding: '0.16rem 0.48rem', borderRadius: '4px', fontSize: '0.71rem', fontWeight: 'bold' }}>
-          未記録
-        </span>
-      );
+      return { label: '未記録', bg: 'rgba(148, 163, 184, 0.14)', color: 'var(--text-secondary)' };
     default:
       return null;
   }
 }
 
-function getElevationBadge(elevM: number, bcStatus: BcFieldStatus) {
-  if (bcStatus === 'alpine_clear' || elevM >= 1500) {
-    return (
-      <span style={{ backgroundColor: 'rgba(245, 158, 11, 0.16)', color: '#d97706', border: '1px solid rgba(245, 158, 11, 0.4)', padding: '0.12rem 0.45rem', borderRadius: '4px', fontSize: '0.71rem', fontWeight: 700 }}>
-        ☀️ 視界: 1700m (山頂まで快晴)
-      </span>
-    );
-  }
-  if (bcStatus === 'mid_mountain_ok' || elevM >= 800) {
-    return (
-      <span style={{ backgroundColor: 'rgba(16, 185, 129, 0.15)', color: '#059669', border: '1px solid rgba(16, 185, 129, 0.35)', padding: '0.12rem 0.45rem', borderRadius: '4px', fontSize: '0.71rem', fontWeight: 700 }}>
-        🎿 視界: 約1000m (中腹バーン◯)
-      </span>
-    );
-  }
-  if (bcStatus === 'treeline_only' || elevM >= 300) {
-    return (
-      <span style={{ backgroundColor: 'rgba(59, 130, 246, 0.14)', color: '#2563eb', border: '1px solid rgba(59, 130, 246, 0.35)', padding: '0.12rem 0.45rem', borderRadius: '4px', fontSize: '0.71rem', fontWeight: 700 }}>
-        🌲 視界: 約500m (森林帯のみ)
-      </span>
-    );
-  }
-  return (
-    <span style={{ backgroundColor: 'rgba(148, 163, 184, 0.18)', color: 'var(--text-secondary)', padding: '0.12rem 0.45rem', borderRadius: '4px', fontSize: '0.71rem', fontWeight: 700 }}>
-      🚫 視界: 0m (不可視)
-    </span>
-  );
-}
-
-function getSnowLineBadge(snowLine: SnowLineStatus) {
+function getSnowLineText(snowLine: SnowLineStatus): string | null {
   if (snowLine === 'none') return null;
-  const map: Record<Exclude<SnowLineStatus, 'none'>, { label: string; color: string; bg: string }> = {
-    summit_cap: { label: '❄️ 山頂部冠雪', color: '#0284c7', bg: 'rgba(2, 132, 199, 0.12)' },
-    mid_slope: { label: '❄️ 中腹まで積雪', color: '#2563eb', bg: 'rgba(37, 99, 235, 0.12)' },
-    full_snow: { label: '⛄ 山麓まで全面積雪', color: '#4f46e5', bg: 'rgba(79, 70, 229, 0.12)' },
+  const map: Record<Exclude<SnowLineStatus, 'none'>, string> = {
+    summit_cap: '山頂冠雪',
+    mid_slope: '中腹積雪',
+    full_snow: '全面積雪',
   };
-  const item = map[snowLine];
-  return (
-    <span style={{ backgroundColor: item.bg, color: item.color, padding: '0.12rem 0.45rem', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 700 }}>
-      {item.label}
-    </span>
-  );
+  return map[snowLine];
 }
 
 export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = false }) => {
@@ -159,14 +99,6 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
     return today >= '2026-07-28' ? today : '2026-10-22';
   });
   const [selectedHourFilter, setSelectedHourFilter] = useState<string>('11');
-
-  const autoSeasonMode = useMemo(() => getSeasonModeForDate(selectedDate), [selectedDate]);
-  const [overrideSeasonMode, setOverrideSeasonMode] = useState<SeasonMode | null>(null);
-  const activeSeasonMode: SeasonMode = overrideSeasonMode || autoSeasonMode;
-
-  useEffect(() => {
-    setOverrideSeasonMode(null);
-  }, [selectedDate]);
 
   // 管理者パネル用ステート
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -290,22 +222,28 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
     [selectedDate, getLocationsPartitionForDate]
   );
 
-  // 選択日の表示対象時間帯（実記録がある時間＋解析対象時間）
+  // 選択日の表示対象時間帯（実記録または有効AI結果がある時刻枠のみ表示し、全欠測枠をノイズ除外）
   const activeTimesForSelectedDate = useMemo(() => {
-    const baseTimes = getTargetHoursForDate(selectedDate);
+    const baseTimes = new Set<string>(getTargetHoursForDate(selectedDate));
     const dayRes = analysisResults[selectedDate] || [];
     const dayRec = historyRecords[selectedDate] || {};
-    const existingHours = new Set<string>(baseTimes);
-    dayRes.forEach(r => {
-      if (r.status === 'ok' && r.fileName.length >= 2) {
-        existingHours.add(r.fileName.slice(0, 2));
+    const validHours = new Set<string>();
+
+    Object.entries(dayRec).forEach(([hr, hrObj]) => {
+      if (!hrObj || typeof hrObj !== 'object') return;
+      const hasAnyCam = Object.keys(hrObj).some(k => k !== 'timestamp' && !!hrObj[k]);
+      if (hasAnyCam && baseTimes.has(hr)) {
+        validHours.add(hr);
       }
     });
-    const todayStr = getTodayJstStr();
-    const currentJstHour = new Date(Date.now() + 9 * 3600 * 1000).getUTCHours();
-    return Array.from(existingHours)
-      .filter(hr => !(selectedDate === todayStr && parseInt(hr, 10) > currentJstHour && !dayRec[hr]))
-      .sort();
+
+    dayRes.forEach(r => {
+      if (r.status !== 'missing' && r.visibility !== 'missing' && r.fileName.length >= 2) {
+        validHours.add(r.fileName.slice(0, 2));
+      }
+    });
+
+    return Array.from(validHours).sort();
   }, [selectedDate, analysisResults, historyRecords]);
 
   // 日付切替時はデフォルトで見やすい日中スロット（11→09→13→15→先頭）を選択
@@ -336,29 +274,16 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
     () => evaluateDailyCameraVisibility(currentResults, selectedDate, currentWeather?.windDirection),
     [currentResults, selectedDate, currentWeather?.windDirection]
   );
-  const eastEstimate = useMemo(
-    () => estimateEastAspectElevation(dailySummary.byCameraElevation, currentWeather?.windDirection),
-    [dailySummary.byCameraElevation, currentWeather?.windDirection]
-  );
 
-  const timePhaseSummary = useMemo(() => {
-    const valid = (currentResults || []).filter(isValidCameraAnalysis);
-    const evalGroup = (hours: string[]) => {
-      const items = valid.filter(c => hours.some(h => c.fileName.startsWith(`${h}_`)));
-      if (items.length === 0) return { label: '記録なし', maxElev: null as number | null, hasClear: false };
-      const hasClear = items.some(c => c.visibility === 'clear' && c.summit_visible !== false);
-      const maxElev = Math.max(...items.map(c => getEffectiveElevation(c).elevationM));
-      if (hasClear || maxElev >= 1700) return { label: '🏔️ 山頂快晴 (1700m)', maxElev: 1700, hasClear: true };
-      if (maxElev >= 1000) return { label: '🎿 中腹視界◯ (1000m)', maxElev: 1000, hasClear: false };
-      if (maxElev >= 500) return { label: '🌲 山麓・樹林帯のみ (500m)', maxElev: 500, hasClear: false };
-      return { label: '🌫️ ガス・不可視 (0m)', maxElev: 0, hasClear: false };
-    };
-    return {
-      earlyMorning: evalGroup(['03', '05', '07']),
-      coreMidday: evalGroup(['09', '11', '13']),
-      afternoonEvening: evalGroup(['15', '17', '19']),
-    };
-  }, [currentResults]);
+  const hasValidAnalysisForDay = Boolean(currentResults && currentResults.some(isValidCameraAnalysis));
+
+  const formatDateWithDow = (d: string) => {
+    try {
+      return format(parseISO(d), 'yyyy-MM-dd (E)', { locale: ja });
+    } catch {
+      return d;
+    }
+  };
 
   const unanalyzedDates = useMemo(() => {
     return availableDates.filter(d => !isDayAnalyzedForDate(analysisResults[d], d, camHistory));
@@ -539,202 +464,156 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
     }
   };
 
+  const verdictInfo =
+    dailySummary.mountainCategory === 'clear'
+      ? { label: '山頂視認', bg: 'rgba(16, 185, 129, 0.14)', color: '#047857' }
+      : dailySummary.mountainCategory === 'foggy'
+      ? { label: '終日ガス', bg: 'rgba(148, 163, 184, 0.16)', color: '#475569' }
+      : dailySummary.mountainCategory === 'cloudy'
+      ? { label: '山頂雲隠れ', bg: 'rgba(100, 116, 139, 0.14)', color: '#334155' }
+      : null;
+
+  const daySnowLabel = getSnowLineText(dailySummary.dominantSnowLine);
+
   return (
-    <div className="card" style={{ borderTop: '4px solid #3b82f6', marginBottom: '2rem' }}>
-      {/* ===== 1. シンプルなヘッダー ＆ 季節モード切替 ===== */}
+    <div className="card" style={{ borderTop: '3px solid #2563eb', marginBottom: '2rem', padding: '1.5rem 1.65rem' }}>
+      {/* ===== ブロック1：ヘッダー ＆ 日付・気象・1日の結論 ===== */}
       <div
         style={{
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: '1rem',
+          gap: '0.85rem',
           marginBottom: '1.25rem',
           paddingBottom: '1rem',
           borderBottom: '1px solid var(--border-color)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
           <div
             style={{
-              background:
-                activeSeasonMode === 'winter_bc'
-                  ? 'linear-gradient(135deg, #2563eb, #8b5cf6)'
-                  : 'linear-gradient(135deg, #3b82f6, #10b981)',
+              backgroundColor: '#1e293b',
               color: '#fff',
-              padding: '0.55rem',
-              borderRadius: '0.65rem',
+              width: '38px',
+              height: '38px',
+              borderRadius: '10px',
               display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
             }}
           >
-            <Sparkles size={22} />
+            <Sparkles size={19} />
           </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-              <h3 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
-                🏔️ 利尻山 山頂視界・雲量AI解析アーカイブ
-              </h3>
-              <span
-                style={{
-                  fontSize: '0.76rem',
-                  fontWeight: 700,
-                  padding: '0.2rem 0.65rem',
-                  borderRadius: '999px',
-                  backgroundColor: 'rgba(16, 185, 129, 0.15)',
-                  color: '#10b981',
-                }}
-              >
-                解析済: {analyzedDaysCount} / {availableDates.length}日
-              </span>
-            </div>
-            <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
-              {activeSeasonMode === 'winter_bc'
-                ? '🎿 冬山・BC分析モード（11〜4月）：標高別視界（0〜1700m）・東面推定・積雪ラインを評価'
-                : '🏔️ 夏山・観光分析モード（5〜10月）：山頂（1,721m）露出・雲量・時間帯推移を評価'}
-            </p>
-          </div>
+          <h3 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
+            利尻山 山頂視界・雲量アーカイブ
+          </h3>
+          <span
+            style={{
+              fontSize: '0.8rem',
+              fontWeight: 700,
+              padding: '0.2rem 0.65rem',
+              borderRadius: '999px',
+              backgroundColor: 'var(--bg-secondary)',
+              border: '1px solid var(--border-color)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            解析済 {analyzedDaysCount} / {availableDates.length}日
+          </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-          <div
-            style={{
-              display: 'inline-flex',
-              backgroundColor: 'var(--bg-secondary)',
-              padding: '0.2rem',
-              borderRadius: '8px',
-              border: '1px solid var(--border-color)',
-              gap: '0.2rem',
-            }}
-          >
-            <button
-              onClick={() => setOverrideSeasonMode('summer')}
-              style={{
-                padding: '0.32rem 0.65rem',
-                borderRadius: '6px',
-                border: 'none',
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-                backgroundColor: activeSeasonMode === 'summer' ? '#10b981' : 'transparent',
-                color: activeSeasonMode === 'summer' ? '#fff' : 'var(--text-secondary)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.3rem',
-              }}
-            >
-              <Mountain size={13} />
-              <span>夏山 (5-10月)</span>
-            </button>
-            <button
-              onClick={() => setOverrideSeasonMode('winter_bc')}
-              style={{
-                padding: '0.32rem 0.65rem',
-                borderRadius: '6px',
-                border: 'none',
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-                backgroundColor: activeSeasonMode === 'winter_bc' ? '#2563eb' : 'transparent',
-                color: activeSeasonMode === 'winter_bc' ? '#fff' : 'var(--text-secondary)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.3rem',
-              }}
-            >
-              <Snowflake size={13} />
-              <span>冬山・BC (11-4月)</span>
-            </button>
-          </div>
-
-          {isAdmin && (
-            <>
-              {!isAnalyzing ? (
-                unanalyzedDates.length > 0 ? (
-                  <button
-                    onClick={() => executeBatchList(unanalyzedDates)}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.45rem',
-                      padding: '0.52rem 1rem',
-                      borderRadius: '10px',
-                      border: 'none',
-                      background: 'linear-gradient(135deg, #3b82f6, #2563eb)',
-                      color: '#fff',
-                      fontWeight: 800,
-                      fontSize: '0.82rem',
-                      cursor: 'pointer',
-                      boxShadow: '0 4px 12px rgba(59, 130, 246, 0.35)',
-                    }}
-                  >
-                    <Play size={15} />
-                    <span>未解析をまとめて解析 ({unanalyzedRangeLabel}・{unanalyzedDates.length}日)</span>
-                  </button>
-                ) : (
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.35rem',
-                      padding: '0.45rem 0.85rem',
-                      borderRadius: '10px',
-                      backgroundColor: 'rgba(16, 185, 129, 0.12)',
-                      border: '1px solid rgba(16, 185, 129, 0.3)',
-                      color: '#059669',
-                      fontWeight: 700,
-                      fontSize: '0.8rem',
-                    }}
-                  >
-                    <CheckCircle2 size={15} />
-                    <span>全日程解析済</span>
-                  </div>
-                )
-              ) : (
+        {isAdmin && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            {!isAnalyzing ? (
+              unanalyzedDates.length > 0 ? (
                 <button
-                  onClick={() => {
-                    stopRequestedRef.current = true;
-                  }}
+                  type="button"
+                  onClick={() => executeBatchList(unanalyzedDates)}
+                  title={`未解析期間: ${unanalyzedRangeLabel}`}
                   style={{
-                    display: 'flex',
+                    display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '0.45rem',
-                    padding: '0.52rem 1rem',
-                    borderRadius: '10px',
+                    gap: '0.4rem',
+                    padding: '0.46rem 0.9rem',
+                    borderRadius: '8px',
                     border: 'none',
-                    backgroundColor: '#ef4444',
+                    backgroundColor: '#2563eb',
                     color: '#fff',
-                    fontWeight: 800,
-                    fontSize: '0.82rem',
+                    fontWeight: 700,
+                    fontSize: '0.84rem',
                     cursor: 'pointer',
                   }}
                 >
-                  <Square size={15} />
-                  <span>解析を中断</span>
+                  <Play size={14} />
+                  <span>未解析を実行 ({unanalyzedDates.length}日)</span>
                 </button>
-              )}
-
+              ) : (
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    padding: '0.4rem 0.75rem',
+                    borderRadius: '8px',
+                    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                    color: '#047857',
+                    fontWeight: 700,
+                    fontSize: '0.82rem',
+                  }}
+                >
+                  <CheckCircle2 size={14} />
+                  <span>全日程済</span>
+                </span>
+              )
+            ) : (
               <button
-                onClick={() => setShowAdvanced(!showAdvanced)}
+                type="button"
+                onClick={() => {
+                  stopRequestedRef.current = true;
+                }}
                 style={{
-                  display: 'flex',
+                  display: 'inline-flex',
                   alignItems: 'center',
                   gap: '0.35rem',
-                  padding: '0.48rem 0.8rem',
+                  padding: '0.46rem 0.9rem',
                   borderRadius: '8px',
-                  border: showAdvanced ? '1px solid #3b82f6' : '1px solid var(--border-color)',
-                  backgroundColor: showAdvanced ? 'rgba(59, 130, 246, 0.1)' : 'var(--bg-secondary)',
-                  color: showAdvanced ? '#3b82f6' : 'var(--text-secondary)',
-                  fontWeight: 600,
-                  fontSize: '0.8rem',
+                  border: 'none',
+                  backgroundColor: '#dc2626',
+                  color: '#fff',
+                  fontWeight: 700,
+                  fontSize: '0.84rem',
                   cursor: 'pointer',
                 }}
               >
-                <SlidersHorizontal size={14} />
-                <span>{showAdvanced ? '管理設定を閉じる' : '管理設定'}</span>
+                <Square size={14} />
+                <span>中断</span>
               </button>
-            </>
-          )}
-        </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowAdvanced(!showAdvanced)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                padding: '0.44rem 0.8rem',
+                borderRadius: '8px',
+                border: showAdvanced ? '1px solid #2563eb' : '1px solid var(--border-color)',
+                backgroundColor: showAdvanced ? 'rgba(37, 99, 235, 0.08)' : 'var(--bg-primary)',
+                color: showAdvanced ? '#2563eb' : 'var(--text-secondary)',
+                fontWeight: 700,
+                fontSize: '0.84rem',
+                cursor: 'pointer',
+              }}
+            >
+              <SlidersHorizontal size={14} />
+              <span>管理</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 管理者一括解析中の進捗バー */}
@@ -804,55 +683,62 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
         </div>
       )}
 
-      {/* ===== 2. 日付選択 ＆ アメダス気象 ＆ 季節別KPIカード ===== */}
-      <div
+      {/* ===== 1日の要点バー（日付ナビ ＋ 結論 ＋ アメダス気象） ===== */}
+      <section
         style={{
-          padding: '1.1rem 1.25rem',
+          padding: '1.05rem 1.25rem',
           backgroundColor: 'var(--bg-secondary)',
           borderRadius: '12px',
           border: '1px solid var(--border-color)',
           marginBottom: '1.5rem',
           display: 'flex',
           flexDirection: 'column',
-          gap: '0.9rem',
+          gap: '0.8rem',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <Eye size={18} style={{ color: 'var(--accent-primary)' }} />
-            <span style={{ fontSize: '0.92rem', fontWeight: 800 }}>確認する日付:</span>
-
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.85rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
             <button
+              type="button"
               onClick={() => prevDate && setSelectedDate(prevDate)}
               disabled={!prevDate || isAnalyzing}
               style={{
-                padding: '0.4rem 0.6rem',
-                borderRadius: '6px',
+                padding: '0.45rem 0.58rem',
+                borderRadius: '8px',
                 border: '1px solid var(--border-color)',
                 backgroundColor: 'var(--bg-primary)',
                 color: 'var(--text-primary)',
                 cursor: !prevDate || isAnalyzing ? 'not-allowed' : 'pointer',
-                opacity: !prevDate || isAnalyzing ? 0.4 : 1,
+                opacity: !prevDate || isAnalyzing ? 0.35 : 1,
                 display: 'flex',
                 alignItems: 'center',
               }}
               title="前の日へ"
             >
-              <ChevronLeft size={16} />
+              <ChevronLeft size={18} />
             </button>
 
             <select
+              aria-label="確認する日付"
               value={selectedDate}
               onChange={e => setSelectedDate(e.target.value)}
               disabled={isAnalyzing}
               style={{
-                padding: '0.45rem 0.85rem',
+                padding: '0.48rem 0.9rem',
                 borderRadius: '8px',
-                border: '2px solid #3b82f6',
+                border: '1px solid var(--border-color)',
                 backgroundColor: 'var(--bg-primary)',
                 color: 'var(--text-primary)',
                 fontWeight: 800,
-                fontSize: '0.92rem',
+                fontSize: '1rem',
                 cursor: 'pointer',
               }}
             >
@@ -860,67 +746,85 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
                 const hasOk = isDayAnalyzedForDate(analysisResults[d], d, camHistory);
                 return (
                   <option key={d} value={d}>
-                    {d} {hasOk ? '✓ AI解析済' : '（未解析）'}
+                    {formatDateWithDow(d)} {hasOk ? '（解析済）' : '（未解析）'}
                   </option>
                 );
               })}
             </select>
 
             <button
+              type="button"
               onClick={() => nextDate && setSelectedDate(nextDate)}
               disabled={!nextDate || isAnalyzing}
               style={{
-                padding: '0.4rem 0.6rem',
-                borderRadius: '6px',
+                padding: '0.45rem 0.58rem',
+                borderRadius: '8px',
                 border: '1px solid var(--border-color)',
                 backgroundColor: 'var(--bg-primary)',
                 color: 'var(--text-primary)',
                 cursor: !nextDate || isAnalyzing ? 'not-allowed' : 'pointer',
-                opacity: !nextDate || isAnalyzing ? 0.4 : 1,
+                opacity: !nextDate || isAnalyzing ? 0.35 : 1,
                 display: 'flex',
                 alignItems: 'center',
               }}
               title="次の日へ"
             >
-              <ChevronRight size={16} />
+              <ChevronRight size={18} />
             </button>
-          </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-            {isCurrentDayAnalyzed ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.86rem', flexWrap: 'wrap' }}>
-                <span style={{ color: '#10b981', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                  <CheckCircle2 size={16} /> AI解析済
-                </span>
-                {dailySummary.dominantSnowLine !== 'none' && getSnowLineBadge(dailySummary.dominantSnowLine)}
-              </div>
-            ) : (
-              <span style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-                📅 この日のAI解析はまだ完了していません
+            {verdictInfo && (
+              <span
+                style={{
+                  marginLeft: '0.35rem',
+                  padding: '0.32rem 0.85rem',
+                  borderRadius: '8px',
+                  backgroundColor: verdictInfo.bg,
+                  color: verdictInfo.color,
+                  fontWeight: 800,
+                  fontSize: '0.96rem',
+                }}
+              >
+                {verdictInfo.label}
               </span>
             )}
 
+            {hasValidAnalysisForDay && (
+              <span style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                平均雲量 <strong style={{ color: 'var(--text-primary)' }}>{dailySummary.avgCloudCover ?? '-'}/10</strong>
+                {daySnowLabel ? ` ・ ${daySnowLabel}` : ''}
+                {dailySummary.morningClearAfternoonFoggy ? ' ・ 朝クリア→午後ガス傾向' : ''}
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+            {!isCurrentDayAnalyzed && (
+              <span style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                AI未解析
+              </span>
+            )}
             {isAdmin && (
               <button
+                type="button"
                 onClick={runSingleDayAnalysis}
                 disabled={isAnalyzing}
                 style={{
-                  display: 'flex',
+                  display: 'inline-flex',
                   alignItems: 'center',
                   gap: '0.35rem',
-                  padding: '0.42rem 0.85rem',
+                  padding: '0.42rem 0.82rem',
                   borderRadius: '8px',
-                  border: '1px solid #3b82f6',
+                  border: '1px solid var(--border-color)',
                   backgroundColor: 'var(--bg-primary)',
-                  color: '#3b82f6',
+                  color: '#2563eb',
                   fontWeight: 700,
-                  fontSize: '0.82rem',
+                  fontSize: '0.84rem',
                   cursor: isAnalyzing ? 'wait' : 'pointer',
                   opacity: isAnalyzing ? 0.6 : 1,
                 }}
               >
                 <RefreshCw size={14} className={isAnalyzing && !batchProgress ? 'animate-spin' : ''} />
-                <span>{isCurrentDayAnalyzed ? 'この日を再解析' : 'この日をAI解析する'}</span>
+                <span>{isCurrentDayAnalyzed ? '再解析' : 'この日を解析'}</span>
               </button>
             )}
           </div>
@@ -934,36 +838,26 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
             alignItems: 'center',
             flexWrap: 'wrap',
             gap: '1.15rem',
-            fontSize: '0.84rem',
+            fontSize: '0.88rem',
+            color: 'var(--text-secondary)',
           }}
         >
-          <span style={{ fontWeight: 700, color: '#d97706', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
-            <Sun size={15} /> {selectedDate} アメダス気象:
-          </span>
+          <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>アメダス気象</span>
           {currentWeather ? (
             <>
-              <span>気温: <strong>{currentWeather.tempMax}℃</strong> / {currentWeather.tempMin}℃</span>
-              <span>日降水量: <strong style={{ color: currentWeather.precipitation > 0 ? '#3b82f6' : 'inherit' }}>{currentWeather.precipitation} mm</strong></span>
-              <span>最大風速: <strong>{currentWeather.windSpeedMax} m/s</strong> ({getWindDirString(currentWeather.windDirection)})</span>
-              <span>日照(沓形): <strong>{currentWeather.sunshineDuration ?? '-'} h</strong></span>
+              <span>最高 <strong style={{ color: 'var(--text-primary)' }}>{currentWeather.tempMax}℃</strong> ／ 最低 <strong style={{ color: 'var(--text-primary)' }}>{currentWeather.tempMin}℃</strong></span>
+              <span>降水 <strong style={{ color: currentWeather.precipitation > 0 ? '#2563eb' : 'var(--text-primary)' }}>{currentWeather.precipitation} mm</strong></span>
+              <span>最大風速 <strong style={{ color: 'var(--text-primary)' }}>{currentWeather.windSpeedMax} m/s</strong>（{getWindDirString(currentWeather.windDirection)}）</span>
+              <span>日照 <strong style={{ color: 'var(--text-primary)' }}>{currentWeather.sunshineDuration ?? '-'} h</strong></span>
             </>
           ) : (
-            <span style={{ color: 'var(--text-secondary)' }}>{isLoadingWeather ? '気象データ読込中...' : '気象データなし'}</span>
+            <span>{isLoadingWeather ? '気象データ読込中...' : '気象データなし'}</span>
           )}
         </div>
+      </section>
 
-        {currentResults && currentResults.some(isValidCameraAnalysis) && (
-          <CameraAiSummaryCards
-            activeSeasonMode={activeSeasonMode}
-            dailySummary={dailySummary}
-            eastEstimate={eastEstimate}
-            timePhaseSummary={timePhaseSummary}
-          />
-        )}
-      </div>
-
-      {/* ===== 3. 時間帯 × 斜面方角別 視界・雲底高度マトリクス ===== */}
-      {currentResults && currentResults.some(isValidCameraAnalysis) && (
+      {/* ===== ブロック2：時間帯 × 地点 視界一覧（1日の俯瞰＆時刻ナビ） ===== */}
+      {hasValidAnalysisForDay && (
         <CameraAiMatrixTable
           selectedDate={selectedDate}
           activeTimes={activeTimesForSelectedDate}
@@ -976,92 +870,102 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
         />
       )}
 
-      {/* ===== 4. 時間帯切替ピル ＋ 選択時間帯のカメラ画像＆AI判定一覧 ===== */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-        {inactiveLocationsForSelectedDate.length > 0 && (!currentResults || !currentResults.some(isValidCameraAnalysis)) && (
+      {/* ===== ブロック3：選択時刻の記録画像 ＆ AI判定 ===== */}
+      <section style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+        {inactiveLocationsForSelectedDate.length > 0 && !hasValidAnalysisForDay && (
           <InactiveCamerasNotice items={inactiveLocationsForSelectedDate} compact />
         )}
 
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '0.65rem',
-            padding: '0.7rem 0.95rem',
-            backgroundColor: 'var(--bg-secondary)',
-            borderRadius: '10px',
-            border: '1px solid var(--border-color)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.86rem', fontWeight: 800 }}>
-            <Clock size={16} style={{ color: '#3b82f6' }} />
-            <span>カメラ画像・個別AI判定を表示する時間帯:</span>
+        {/* マトリクスが無い（未解析日）のみ時刻切替バーを表示し、解析済日の重複操作バーを廃止 */}
+        {!hasValidAnalysisForDay && activeTimesForSelectedDate.length > 0 && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '0.65rem',
+              paddingBottom: '0.6rem',
+              borderBottom: '1px solid var(--border-color)',
+            }}
+          >
+            <h4 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+              記録画像
+            </h4>
+            <div style={{ display: 'inline-flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+              {activeTimesForSelectedDate.map(hr => {
+                const isSelected = selectedHourFilter === hr;
+                return (
+                  <button
+                    key={hr}
+                    type="button"
+                    onClick={() => setSelectedHourFilter(hr)}
+                    style={{
+                      padding: '0.34rem 0.72rem',
+                      borderRadius: '7px',
+                      border: '1px solid var(--border-color)',
+                      backgroundColor: isSelected ? '#2563eb' : 'var(--bg-primary)',
+                      color: isSelected ? '#fff' : 'var(--text-primary)',
+                      fontWeight: 700,
+                      fontSize: '0.84rem',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {hr}:00
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setSelectedHourFilter('all')}
+                style={{
+                  padding: '0.34rem 0.75rem',
+                  borderRadius: '7px',
+                  border: '1px solid var(--border-color)',
+                  backgroundColor: selectedHourFilter === 'all' ? '#1e293b' : 'var(--bg-primary)',
+                  color: selectedHourFilter === 'all' ? '#fff' : 'var(--text-secondary)',
+                  fontWeight: 700,
+                  fontSize: '0.84rem',
+                  cursor: 'pointer',
+                }}
+              >
+                全枠
+              </button>
+            </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-            {activeTimesForSelectedDate.map(hr => {
-              const isSelected = selectedHourFilter === hr;
-              return (
-                <button
-                  key={hr}
-                  onClick={() => setSelectedHourFilter(hr)}
-                  style={{
-                    padding: '0.32rem 0.7rem',
-                    borderRadius: '999px',
-                    border: isSelected ? '1px solid #3b82f6' : '1px solid var(--border-color)',
-                    backgroundColor: isSelected ? '#3b82f6' : 'var(--bg-primary)',
-                    color: isSelected ? '#fff' : 'var(--text-primary)',
-                    fontWeight: 700,
-                    fontSize: '0.78rem',
-                    cursor: 'pointer',
-                  }}
-                >
-                  {hr}:00
-                </button>
-              );
-            })}
-            <button
-              onClick={() => setSelectedHourFilter('all')}
-              style={{
-                padding: '0.32rem 0.75rem',
-                borderRadius: '999px',
-                border: selectedHourFilter === 'all' ? '1px solid #10b981' : '1px solid var(--border-color)',
-                backgroundColor: selectedHourFilter === 'all' ? '#10b981' : 'var(--bg-primary)',
-                color: selectedHourFilter === 'all' ? '#fff' : 'var(--text-secondary)',
-                fontWeight: 700,
-                fontSize: '0.78rem',
-                cursor: 'pointer',
-              }}
-            >
-              すべて表示 ({activeTimesForSelectedDate.length}枠)
-            </button>
+        )}
+
+        {displayedTimes.length === 0 && (
+          <div style={{ padding: '1.5rem', textAlign: 'center', fontSize: '0.92rem', color: 'var(--text-secondary)', border: '1px dashed var(--border-color)', borderRadius: '10px' }}>
+            この日の記録画像・解析データはありません。
           </div>
-        </div>
+        )}
 
         {displayedTimes.map(time => {
-          const locationsForSlot = getLocationsPartitionForDate(selectedDate, time).visible;
+          const dayRecHr = historyRecords[selectedDate]?.[time] || {};
+          const locationsForSlot = getLocationsPartitionForDate(selectedDate, time).visible.filter(loc => {
+            const hasHistoryImg = typeof dayRecHr[loc.id] === 'string' && dayRecHr[loc.id].trim().length > 0;
+            const rec = currentResults?.find(r => r.fileName === `${time}_${loc.id}.jpg`);
+            const hasValidAi = !!rec && rec.status !== 'missing' && rec.visibility !== 'missing';
+            return hasHistoryImg || hasValidAi;
+          });
+          if (locationsForSlot.length === 0) return null;
           return (
             <div key={time}>
               <div
                 style={{
                   display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                  marginBottom: '0.65rem',
-                  paddingBottom: '0.35rem',
-                  borderBottom: '2px solid var(--border-color)',
+                  alignItems: 'baseline',
+                  justifyContent: 'space-between',
+                  marginBottom: '0.8rem',
                 }}
               >
-                <span style={{ backgroundColor: 'var(--accent-primary, #3b82f6)', color: '#fff', fontWeight: 800, fontSize: '0.85rem', padding: '0.15rem 0.6rem', borderRadius: '6px' }}>
-                  {time}:00
-                </span>
-                <span style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                  {selectedDate} {time}時台の視界・カメラ画像 ({locationsForSlot.length}地点)
-                </span>
+                <h4 style={{ margin: 0, fontSize: '1.02rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                  {time}:00 の記録画像（{locationsForSlot.length}地点）
+                </h4>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(265px, 1fr))', gap: '1rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: '1.1rem' }}>
                 {locationsForSlot.map(loc => {
                   const fileName = `${time}_${loc.id}.jpg`;
                   const relPath = `cams/${selectedDate}/${fileName}`;
@@ -1077,13 +981,29 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
                     result?.visibility === 'missing' ||
                     result?.visibility === 'camera_error';
                   const elevInfo = result && !isMissingResult ? getEffectiveElevation(result) : null;
+                  const statusPill = result
+                    ? getSingleStatusPill(
+                        result.visibility,
+                        result.summit_visible,
+                        result.mountain_weather,
+                        result.cloud_pattern
+                      )
+                    : null;
+                  const snowLabel = elevInfo ? getSnowLineText(elevInfo.snowLine) : null;
+
+                  const metaItems: string[] = [];
+                  if (result && !isMissingResult && elevInfo) {
+                    metaItems.push(`雲量 ${result.cloud_cover}/10`);
+                    metaItems.push(result.is_sunny ? '日差しあり' : '日差しなし');
+                    if (snowLabel) metaItems.push(snowLabel);
+                  }
 
                   return (
                     <div
                       key={loc.id}
                       style={{
                         border: '1px solid var(--border-color)',
-                        borderRadius: '10px',
+                        borderRadius: '12px',
                         overflow: 'hidden',
                         backgroundColor: 'var(--bg-primary)',
                         display: 'flex',
@@ -1092,32 +1012,30 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
                     >
                       <div
                         style={{
-                          padding: '0.45rem 0.75rem',
-                          backgroundColor: 'var(--bg-secondary)',
-                          fontWeight: 700,
-                          fontSize: '0.84rem',
+                          padding: '0.62rem 0.9rem',
                           borderBottom: '1px solid var(--border-color)',
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center',
+                          gap: '0.5rem',
                         }}
                       >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-                          <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: loc.color, display: 'inline-block' }} />
-                          {loc.name}
+                        <span style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-primary)' }} title={loc.name}>
+                          {loc.shortName}
                         </span>
-                        {result && !isMissingResult && result.summit_visible !== undefined && (
+                        {statusPill && (
                           <span
                             style={{
-                              fontSize: '0.71rem',
-                              padding: '0.1rem 0.45rem',
-                              borderRadius: '4px',
-                              backgroundColor: result.summit_visible ? 'rgba(16, 185, 129, 0.15)' : 'rgba(148, 163, 184, 0.2)',
-                              color: result.summit_visible ? '#059669' : 'var(--text-secondary)',
+                              fontSize: '0.8rem',
                               fontWeight: 700,
+                              padding: '0.18rem 0.62rem',
+                              borderRadius: '999px',
+                              backgroundColor: statusPill.bg,
+                              color: statusPill.color,
+                              whiteSpace: 'nowrap',
                             }}
                           >
-                            {result.summit_visible ? '山頂露出: ◯' : '山頂隠れ: ×'}
+                            {statusPill.label}
                           </span>
                         )}
                       </div>
@@ -1134,7 +1052,7 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
                           if (!isBroken) {
                             setModalImage({
                               url: cdnUrl,
-                              title: `${loc.name} (${loc.bcSlopeName}) - ${selectedDate} ${time}:00`,
+                              title: `${loc.name} - ${selectedDate} ${time}:00`,
                               sub: result?.reason,
                             });
                           }
@@ -1157,64 +1075,46 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
                                 }
                               }}
                             />
-                            <div style={{ position: 'absolute', top: '0.4rem', right: '0.4rem', backgroundColor: 'rgba(0, 0, 0, 0.55)', color: '#fff', padding: '0.25rem', borderRadius: '4px', display: 'flex' }}>
-                              <Maximize2 size={13} />
+                            <div style={{ position: 'absolute', bottom: '0.5rem', right: '0.5rem', backgroundColor: 'rgba(0, 0, 0, 0.55)', color: '#fff', padding: '0.28rem', borderRadius: '5px', display: 'flex' }}>
+                              <Maximize2 size={14} />
                             </div>
                           </>
                         ) : (
-                          <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)', gap: '0.35rem', padding: '0.75rem', textAlign: 'center' }}>
-                            <VideoOff size={26} style={{ opacity: 0.45 }} />
-                            <span style={{ fontSize: '0.76rem', fontWeight: 600 }}>この時間の記録画像はありません</span>
+                          <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)', gap: '0.4rem', padding: '0.75rem', textAlign: 'center' }}>
+                            <VideoOff size={26} style={{ opacity: 0.4 }} />
+                            <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>記録画像なし</span>
                           </div>
                         )}
                       </div>
 
-                      <div style={{ padding: '0.65rem 0.75rem', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+                      <div style={{ padding: '0.8rem 0.9rem', flex: 1, display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
                         {result && !isMissingResult && elevInfo ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.25rem' }}>
-                              {getVisibilityBadge(
-                                result.visibility,
-                                result.summit_visible,
-                                result.mountain_weather,
-                                result.cloud_pattern
-                              )}
-                              <span style={{ fontSize: '0.73rem', fontWeight: 700, color: result.is_sunny ? '#f59e0b' : 'var(--text-secondary)' }}>
-                                {result.is_sunny ? '☀️ 日差し' : '☁️ 日差しなし'} (雲量 {result.cloud_cover}/10)
-                              </span>
-                            </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-                              {getElevationBadge(elevInfo.elevationM, elevInfo.bcStatus)}
-                              {getSnowLineBadge(elevInfo.snowLine)}
+                          <>
+                            <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+                              <span>{metaItems.join(' ・ ')}</span>
                               {result.confidence === 'low' && (
-                                <span
-                                  style={{
-                                    backgroundColor: 'rgba(239, 68, 68, 0.12)',
-                                    color: '#dc2626',
-                                    padding: '0.12rem 0.4rem',
-                                    borderRadius: '4px',
-                                    fontSize: '0.68rem',
-                                    fontWeight: 700,
-                                  }}
-                                >
-                                  要確認(低確信度)
-                                </span>
+                                <span style={{ color: '#dc2626', fontWeight: 700 }}>※要確認</span>
                               )}
                             </div>
-                            <div style={{ fontSize: '0.73rem', color: 'var(--text-primary)', marginTop: '0.1rem', lineHeight: 1.4 }}>
+                            <div
+                              style={{
+                                fontSize: '0.88rem',
+                                color: 'var(--text-primary)',
+                                lineHeight: 1.55,
+                              }}
+                            >
                               {result.reason}
                             </div>
-                          </div>
+                          </>
                         ) : (
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                            <span>
-                              {isBroken
-                                ? 'カメラ未記録（解析対象外）'
-                                : isAdmin
-                                ? 'AI未解析（上の「この日をAI解析する」で判定可能）'
-                                : 'AI解析データ準備中'}
-                            </span>
-                            {isMissingResult && getVisibilityBadge('missing')}
+                          <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+                            {isBroken
+                              ? '未記録（解析対象外）'
+                              : isMissingResult && result?.reason
+                              ? result.reason
+                              : isAdmin
+                              ? 'AI未解析'
+                              : '解析データ準備中'}
                           </div>
                         )}
                       </div>
@@ -1225,7 +1125,7 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
             </div>
           );
         })}
-      </div>
+      </section>
 
       {/* 画像拡大モーダル */}
       {modalImage && (
