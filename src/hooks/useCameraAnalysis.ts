@@ -478,6 +478,30 @@ export function evaluateDailyCameraVisibility(
 
 export const CAMERA_ANALYSIS_UPDATED_EVENT = 'tozan-camera-analysis-updated';
 
+function getDateAnalysisPromptVersion(list?: ImageAnalysis[]): number {
+  if (!Array.isArray(list) || list.length === 0) return -1;
+  const valid = list.filter(isValidCameraAnalysis);
+  if (valid.length === 0) return -1;
+  return valid.reduce((maxV, item) => Math.max(maxV, Number(item.prompt_v || 0)), 0);
+}
+
+function mergeAnalysisMapsByVersion(
+  base: Record<string, ImageAnalysis[]>,
+  incoming: Record<string, ImageAnalysis[]>,
+  preferIncomingOnTie: boolean
+): Record<string, ImageAnalysis[]> {
+  const merged: Record<string, ImageAnalysis[]> = { ...base };
+  for (const [dateStr, incList] of Object.entries(incoming)) {
+    const baseVer = getDateAnalysisPromptVersion(merged[dateStr]);
+    const incVer = getDateAnalysisPromptVersion(incList);
+    if (incVer < 0) continue;
+    if (baseVer < 0 || incVer > baseVer || (incVer === baseVer && preferIncomingOnTie)) {
+      merged[dateStr] = incList;
+    }
+  }
+  return merged;
+}
+
 export function notifyCameraAnalysisUpdated() {
   window.dispatchEvent(new CustomEvent(CAMERA_ANALYSIS_UPDATED_EVENT));
 }
@@ -539,10 +563,15 @@ export const useCameraAnalysis = () => {
         merged = {};
         saveCameraAnalysisToLocalCache({}, true);
       } else {
-        // クラウド(Firestore)の最新結果を優先し、ローカルキャッシュが古い結果で上書きするのを防ぐ
-        merged = cloudPayload?.cleared
-          ? { ...localData, ...cloudRecords }
-          : { ...staticData, ...localData, ...cloudRecords };
+        // prompt_v が新しい解析結果（v3アップグレード済み等）を優先して統合する。
+        // 同バージョンの場合は staticData（配信JSON）→ cloudRecords（Firestore）の順で新しい側を優先し、
+        // 古いローカルキャッシュや未同期Firestoreが最新v3結果を上書きするのを防ぐ。
+        if (cloudPayload?.cleared) {
+          merged = mergeAnalysisMapsByVersion(localData, cloudRecords, true);
+        } else {
+          const withLocal = mergeAnalysisMapsByVersion(staticData, localData, false);
+          merged = mergeAnalysisMapsByVersion(withLocal, cloudRecords, true);
+        }
         if (Object.keys(merged).length > 0) {
           saveCameraAnalysisToLocalCache(merged, false);
         }
