@@ -114,6 +114,45 @@ def is_local_port_open(port=40000, host="127.0.0.1", timeout=0.5):
     except Exception:
         return False
 
+def rotate_cloudflare_warp_proxy(timeout_sec=15):
+    """
+    GitHub Actions 等で Cloudflare WARP 出口IPが YouTube に一時ブロックされた場合、
+    WARP を再接続して別の出口IPへ切り替え、warp=on 復帰を待機する。
+    """
+    warp_cli = shutil.which("warp-cli")
+    proxy_url = os.environ.get("YOUTUBE_PROXY", "").strip()
+    if not proxy_url and is_local_port_open(40000):
+        proxy_url = "http://127.0.0.1:40000"
+    if not warp_cli or not proxy_url:
+        return False
+
+    print("🔄 [WARP_ROTATE] YouTube取得失敗を検知したため Cloudflare WARP を再接続して別IPへ切り替えます...")
+    try:
+        subprocess.run([warp_cli, "--accept-tos", "disconnect"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+    except Exception as e:
+        print(f" -> [WARP_ROTATE WARN] disconnect 例外: {e}")
+    time.sleep(2)
+    try:
+        subprocess.run([warp_cli, "--accept-tos", "connect"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+    except Exception as e:
+        print(f" -> [WARP_ROTATE WARN] connect 例外: {e}")
+        return False
+
+    deadline = time.time() + timeout_sec
+    while time.time() < deadline:
+        try:
+            trace = fetch_url_bytes("https://www.cloudflare.com/cdn-cgi/trace", proxy_url=proxy_url, timeout=5).decode("utf-8", errors="ignore")
+            if "warp=on" in trace:
+                ip_line = next((l for l in trace.splitlines() if l.startswith("ip=")), "ip=unknown")
+                print(f" ✅ [WARP_ROTATE] 再接続完了 ({ip_line})")
+                return True
+        except Exception:
+            pass
+        time.sleep(1)
+
+    print(" ⚠️ [WARP_ROTATE] 再接続後に warp=on を確認できませんでした。")
+    return False
+
 def get_proxy_candidates():
     """
     利用可能なプロキシ候補リストを返す（Cloudflare WARP local proxy 127.0.0.1:40000 等 + 直接接続 None）
@@ -401,6 +440,22 @@ def parse_m3u8_dvr_entries(m3u8_text):
 
     return timed_entries, all_seg_urls
 
+def get_missing_past_hours(course_id, target_dir, now_jst, max_lookback_hours=5):
+    """
+    当日の日照スケジュール内で未取得の過去時間帯（DVR保持範囲内）を返す
+    """
+    if not course_id or not target_dir or not now_jst:
+        return []
+    start_h, end_h = get_seasonal_solar_range(now_jst.month)
+    max_past_h = min(end_h, now_jst.hour - 1)
+    min_past_h = max(start_h, now_jst.hour - max_lookback_hours)
+    missing = []
+    for hr in range(min_past_h, max_past_h + 1):
+        img_path = os.path.join(target_dir, f"{hr:02d}_{course_id}.jpg")
+        if not (os.path.exists(img_path) and os.path.getsize(img_path) > 1500):
+            missing.append(hr)
+    return missing
+
 def backfill_missing_hours_from_dvr(course_id, timed_entries, target_dir, date_str, now_jst, proxy_url=None):
     """
     当日の日照スケジュール内の過去時間帯に未取得の枠があれば、DVRセグメントから遡って自動復元する
@@ -452,21 +507,61 @@ def backfill_missing_hours_from_dvr(course_id, timed_entries, target_dir, date_s
                     restored.append((hr_str, rel_path))
     return restored
 
+def fetch_m3u8_entries(m3u8_url, proxy_url=None):
+    raw = fetch_url_bytes(m3u8_url, proxy_url=proxy_url, timeout=20).decode("utf-8", errors="ignore")
+    if "#EXT-X-STREAM-INF" in raw:
+        sub_urls = [l.strip() for l in raw.splitlines() if l.strip().startswith("http")]
+        if not sub_urls:
+            return [], []
+        raw = fetch_url_bytes(sub_urls[-1], proxy_url=proxy_url, timeout=20).decode("utf-8", errors="ignore")
+    return parse_m3u8_dvr_entries(raw)
+
+def get_dvr_span_seconds(timed_entries):
+    if not timed_entries or len(timed_entries) < 2:
+        return 0.0
+    return max(0.0, (timed_entries[-1][0] - timed_entries[0][0]).total_seconds())
+
+def try_dvr_backfill_with_android_vr(video_url, course_id, target_dir, date_str, now_jst, proxy_url=None):
+    """
+    通常クライアントで非DVR（直近数セグメントのみ）のm3u8しか得られなかった場合、
+    DVR（約4時間分）を返す android_vr クライアントでプレイリストを取り直して過去欠損枠を復元する
+    """
+    missing = get_missing_past_hours(course_id, target_dir, now_jst)
+    if not missing:
+        return []
+    fmt = "95/94/93/best[protocol^=m3u8]/301/300/96/best"
+    print(f" -> [DVR_RETRY] {course_id}: 過去欠損枠 {missing} 時のため android_vr でDVRプレイリストを再取得中...")
+    dvr_m3u8 = run_ytdlp_get_url(
+        video_url,
+        fmt,
+        extra_args=["--extractor-args", "youtube:player_client=android_vr"],
+        proxy_url=proxy_url,
+    )
+    if not dvr_m3u8:
+        return []
+    try:
+        timed_entries, _ = fetch_m3u8_entries(dvr_m3u8, proxy_url=proxy_url)
+        span_min = get_dvr_span_seconds(timed_entries) / 60.0
+        print(f" -> [DVR_RETRY] {course_id}: android_vr プレイリスト取得 (timed={len(timed_entries)}, span={span_min:.1f}分)")
+        if timed_entries:
+            return backfill_missing_hours_from_dvr(
+                course_id, timed_entries, target_dir, date_str, now_jst, proxy_url=proxy_url
+            )
+    except Exception as e:
+        print(f"[DEBUG] android_vr DVRバックフィル例外 ({course_id}): {e}")
+    return []
+
 def capture_from_m3u8_url(m3u8_url, output_path, course_id=None, target_dir=None, date_str=None, now_jst=None, proxy_url=None):
     """
     m3u8 URLから最新セグメントを取得してフレーム抽出し、同時に当日の過去欠落枠があればDVRバックフィルする
+    戻り値: (captured: bool, restored: list, dvr_span_sec: float)
     """
     try:
-        raw = fetch_url_bytes(m3u8_url, proxy_url=proxy_url, timeout=20).decode("utf-8", errors="ignore")
-        if "#EXT-X-STREAM-INF" in raw:
-            sub_urls = [l.strip() for l in raw.splitlines() if l.strip().startswith("http")]
-            if not sub_urls:
-                return False, []
-            raw = fetch_url_bytes(sub_urls[-1], proxy_url=proxy_url, timeout=20).decode("utf-8", errors="ignore")
-
-        timed_entries, all_seg_urls = parse_m3u8_dvr_entries(raw)
+        timed_entries, all_seg_urls = fetch_m3u8_entries(m3u8_url, proxy_url=proxy_url)
         if not all_seg_urls:
-            return False, []
+            return False, [], 0.0
+
+        dvr_span_sec = get_dvr_span_seconds(timed_entries)
 
         # 最新セグメント（末尾から最大2つ試行）で現在時刻フレームを抽出
         captured = False
@@ -485,10 +580,10 @@ def capture_from_m3u8_url(m3u8_url, output_path, course_id=None, target_dir=None
             except Exception as bf_err:
                 print(f"[DEBUG] DVRバックフィル例外 ({course_id}): {bf_err}")
 
-        return captured, restored
+        return captured, restored, dvr_span_sec
     except Exception as e:
         print(f"[DEBUG] m3u8直接解析例外: {e}")
-        return False, []
+        return False, [], 0.0
 
 def run_ytdlp_get_url(video_url, format_selector, extra_args=None, proxy_url=None):
     ytdlp_bin = resolve_ytdlp_bin()
@@ -537,7 +632,7 @@ def capture_stream_frame(video_url, output_path, course_id=None, target_dir=None
                 continue
 
             # 1. PythonによるHLSセグメント直接取得＋ローカルffmpeg変換（＆DVRバックフィル）
-            ok, restored = capture_from_m3u8_url(
+            ok, restored, dvr_span_sec = capture_from_m3u8_url(
                 stream_url,
                 output_path,
                 course_id=course_id,
@@ -554,10 +649,22 @@ def capture_stream_frame(video_url, output_path, course_id=None, target_dir=None
                     except Exception:
                         pass
                     if not is_core_daytime and bad_reason.startswith("blackout("):
+                        if dvr_span_sec < 1800 and course_id and target_dir and date_str and now_jst:
+                            restored.extend(
+                                try_dvr_backfill_with_android_vr(
+                                    video_url, course_id, target_dir, date_str, now_jst, proxy_url=proxy_url
+                                )
+                            )
                         print(f" -> [TWILIGHT_DARK] yt-dlp({label}) 日照端境期の暗がり ({bad_reason}) のため今回枠をスキップします")
                         return "twilight_dark", restored
                     print(f" -> [STREAM_BLACKOUT] yt-dlp({label}) 映像は取得できましたが暗転/異常フレーム ({bad_reason}) のため除外します")
                     return "blackout", restored
+                if dvr_span_sec < 1800 and course_id and target_dir and date_str and now_jst:
+                    restored.extend(
+                        try_dvr_backfill_with_android_vr(
+                            video_url, course_id, target_dir, date_str, now_jst, proxy_url=proxy_url
+                        )
+                    )
                 print(f" -> [STREAM_SCREENSHOT] yt-dlp({label}, proxy={proxy_url or 'direct'}) + HLSセグメント抽出成功")
                 return "ok", restored
 
@@ -588,10 +695,22 @@ def capture_stream_frame(video_url, output_path, course_id=None, target_dir=None
                         except Exception:
                             pass
                         if not is_core_daytime and bad_reason.startswith("blackout("):
+                            if course_id and target_dir and date_str and now_jst:
+                                restored.extend(
+                                    try_dvr_backfill_with_android_vr(
+                                        video_url, course_id, target_dir, date_str, now_jst, proxy_url=proxy_url
+                                    )
+                                )
                             print(f" -> [TWILIGHT_DARK] yt-dlp/ffmpeg({label}) 日照端境期の暗がり ({bad_reason}) のため今回枠をスキップします")
                             return "twilight_dark", restored
                         print(f" -> [STREAM_BLACKOUT] yt-dlp/ffmpeg({label}) 暗転/異常フレーム ({bad_reason}) のため除外します")
                         return "blackout", restored
+                    if course_id and target_dir and date_str and now_jst:
+                        restored.extend(
+                            try_dvr_backfill_with_android_vr(
+                                video_url, course_id, target_dir, date_str, now_jst, proxy_url=proxy_url
+                            )
+                        )
                     print(f" -> [STREAM_SCREENSHOT] yt-dlp/ffmpeg ({label}, proxy={proxy_url or 'direct'}) で撮影成功")
                     return "ok", restored
             except Exception:
@@ -924,7 +1043,14 @@ def build_camera_status(records, camera_config, now_jst, run_outcomes=None):
                 if all(cam_id not in (day_rec.get(hr) or {}) for hr in recent_two):
                     is_recent_offline = True
 
-        if outcome in ("failed", "stale") and is_recent_offline:
+        if outcome == "twilight_dark" and is_recent_offline:
+            status_map[cam_id] = {
+                "status": "blackout",
+                "note": "カメラ映像の暗転・無信号を検知（復旧確認中）",
+                "lastValidAt": last_valid_at,
+                "updatedAt": now_jst.isoformat(),
+            }
+        elif outcome in ("failed", "stale") and is_recent_offline:
             status_map[cam_id] = {
                 "status": "offline",
                 "note": "配信一時停止中または取得失敗（復旧確認中）",
@@ -1102,6 +1228,43 @@ def main():
                     "videoId": CAMERAS[c_id]["videoId"],
                     "outputPath": os.path.join(target_dir, f"{hour_str}_{c_id}.jpg"),
                 })
+
+    # Phase 1.5: アクティブなYouTubeカメラがyt-dlpで失敗した場合、Playwrightへ落ちる前にWARP再接続で別IPリトライ
+    if playwright_jobs:
+        failed_active_yt = [
+            j for j in playwright_jobs
+            if (camera_config.get(j["course_id"]) or {}).get("mode", "active") == "active"
+        ]
+        if failed_active_yt and rotate_cloudflare_warp_proxy():
+            print(f"=== WARP再接続後 yt-dlp リトライ開始 ({len(playwright_jobs)}カメラ: {[j['course_id'] for j in playwright_jobs]}) ===")
+            retry_jobs = []
+            with ThreadPoolExecutor(max_workers=3) as executor:
+                retry_futures = [
+                    executor.submit(
+                        process_camera,
+                        j["course_id"],
+                        CAMERAS[j["course_id"]],
+                        target_dir,
+                        cams_dir,
+                        date_str,
+                        hour_str,
+                        now,
+                        camera_config,
+                        args.force,
+                        False,
+                    )
+                    for j in playwright_jobs
+                ]
+                for future in as_completed(retry_futures):
+                    c_id, outcome_status, _, _ = future.result()
+                    run_outcomes[c_id] = outcome_status
+                    if outcome_status == "failed" and CAMERAS[c_id].get("videoId"):
+                        retry_jobs.append({
+                            "course_id": c_id,
+                            "videoId": CAMERAS[c_id]["videoId"],
+                            "outputPath": os.path.join(target_dir, f"{hour_str}_{c_id}.jpg"),
+                        })
+            playwright_jobs = retry_jobs
 
     # Phase 2: yt-dlpで取得できなかったYouTubeカメラを1つのChromiumインスタンスでまとめて撮影
     if playwright_jobs:

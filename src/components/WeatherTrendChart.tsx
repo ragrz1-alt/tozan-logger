@@ -708,7 +708,7 @@ export const WeatherTrendChart: React.FC<WeatherTrendChartProps> = ({
             const spd = activeWindSpec.getWindSpeed(p);
             const x = getX(idx);
             if (spd === null || spd === undefined) return null;
-            if (dir === null || spd < 0.3) {
+            if (dir === null || dir === undefined || spd < 0.3) {
               return (
                 <circle
                   key={`wdir-${idx}`}
