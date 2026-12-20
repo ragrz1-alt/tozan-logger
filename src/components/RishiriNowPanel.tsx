@@ -1,8 +1,14 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { fetchCurrentWeather, type CurrentWeather } from '../utils/weatherApi';
+import {
+  fetchCurrentWeather,
+  fetchRecent24hWeatherTrend,
+  type CurrentWeather,
+  type WeatherTrendSeries,
+} from '../utils/weatherApi';
 import { Thermometer, Wind, Activity, MapPin } from 'lucide-react';
 import { fetchCamHistory, partitionCamerasForDisplay, type CamHistory } from '../utils/cameraStatus';
 import { InactiveCamerasNotice } from './InactiveCamerasNotice';
+import { WeatherTrendChart } from './WeatherTrendChart';
 
 const CAMERAS = [
   { id: 'ferry', name: '鴛泊', videoId: '8BwfUCuPcVE' },
@@ -14,22 +20,38 @@ const CAMERAS = [
 ];
 
 export const RishiriNowPanel: React.FC = () => {
-  const [weather, setWeather] = useState<{ kutsugata: CurrentWeather | null, motodomari: CurrentWeather | null }>({ kutsugata: null, motodomari: null });
+  const [weather, setWeather] = useState<{ kutsugata: CurrentWeather | null; motodomari: CurrentWeather | null }>({
+    kutsugata: null,
+    motodomari: null,
+  });
+  const [trendSeries, setTrendSeries] = useState<WeatherTrendSeries | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingTrend, setIsLoadingTrend] = useState(true);
   const [camHistory, setCamHistory] = useState<CamHistory | null>(null);
   const [showInactiveStreams, setShowInactiveStreams] = useState(false);
 
   useEffect(() => {
+    let active = true;
     const loadWeather = async () => {
       setIsLoading(true);
-      const data = await fetchCurrentWeather();
-      setWeather(data);
+      setIsLoadingTrend(true);
+      const [currentData, trendData] = await Promise.all([
+        fetchCurrentWeather(),
+        fetchRecent24hWeatherTrend(),
+      ]);
+      if (!active) return;
+      setWeather(currentData);
+      setTrendSeries(trendData);
       setIsLoading(false);
+      setIsLoadingTrend(false);
     };
-    loadWeather();
+    void loadWeather();
     fetchCamHistory().then(h => {
-      if (h) setCamHistory(h);
+      if (active && h) setCamHistory(h);
     });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const { visible: activeCameras, inactive: inactiveCameras } = useMemo(() => {
@@ -68,11 +90,20 @@ export const RishiriNowPanel: React.FC = () => {
             <div style={{ fontSize: '1rem', color: 'var(--text-secondary)' }}>取得中...</div>
           </div>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.5rem' }}>
-            {/* 本泊 (鴛泊側) */}
-            <WeatherCard title="本泊 (鴛泊方面)" data={weather.motodomari} />
-            {/* 沓形 */}
-            <WeatherCard title="沓形" data={weather.kutsugata} />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.25rem' }}>
+              {/* 本泊 (鴛泊側) */}
+              <WeatherCard title="本泊 (鴛泊方面・標高30m)" data={weather.motodomari} />
+              {/* 沓形 */}
+              <WeatherCard title="沓形 (島西側・標高14m)" data={weather.kutsugata} />
+            </div>
+
+            {/* 直近24時間の気温・風速・風向推移（本泊×沓形実測＋上空850hPa） */}
+            <WeatherTrendChart
+              series={trendSeries}
+              isLoading={isLoadingTrend}
+              title="直近24時間の気温・風向・風速推移"
+            />
           </div>
         )}
       </div>
@@ -184,7 +215,23 @@ const WeatherCard: React.FC<{ title: string, data: CurrentWeather | null }> = ({
       gap: '1rem',
       border: '1px solid rgba(255,255,255,0.05)'
     }}>
-      <div style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-secondary)' }}>{title}</div>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-secondary)' }}>{title}</div>
+        {data.observedAt && (
+          <span
+            style={{
+              fontSize: '0.74rem',
+              fontWeight: 600,
+              color: 'var(--text-secondary)',
+              padding: '0.12rem 0.48rem',
+              borderRadius: '999px',
+              background: 'rgba(148, 163, 184, 0.14)',
+            }}
+          >
+            {data.source === 'amedas' ? `アメダス ${data.observedAt} 観測` : `${data.observedAt} 時点`}
+          </span>
+        )}
+      </div>
       <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '1.5rem' }}>
         
         {/* 気温 */}

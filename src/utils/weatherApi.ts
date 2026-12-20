@@ -577,6 +577,7 @@ export interface HourlyWeatherData {
     temp: number;
     precipitation: number;
     windSpeed: number;
+    windDirection?: number;
     windDirectionText: string;
     sunshine?: number;
   };
@@ -584,6 +585,7 @@ export interface HourlyWeatherData {
     temp: number;
     precipitation: number;
     windSpeed: number;
+    windDirection?: number;
     windDirectionText: string;
   };
 }
@@ -1229,16 +1231,605 @@ export const clearWeatherCache = () => {
 export interface CurrentWeather {
   temp: number;
   windSpeed: number;
+  windDirection?: number | null;
   windDirectionText: string;
   weatherText: string;
   weatherEmoji: string;
+  observedAt?: string;
+  source?: 'amedas' | 'open_meteo';
+  elevationM?: number;
 }
+
+const SUMMIT_LAT = 45.1786;
+const SUMMIT_LON = 141.2419;
+
+export interface WeatherTrendPoint {
+  timestamp: string; // "YYYY-MM-DDTHH:mm" (JST)
+  dateStr: string;   // "YYYY-MM-DD"
+  hour: number;      // 0..23
+  minute: number;    // 0..50
+  label: string;     // "HH:mm"
+  motodomariTemp?: number | null;
+  motodomariWindSpeed?: number | null;
+  motodomariWindDir?: number | null; // degrees 0..359, null when calm/missing
+  motodomariWindDirText?: string;
+  kutsugataTemp?: number | null;
+  kutsugataWindSpeed?: number | null;
+  kutsugataWindDir?: number | null;
+  kutsugataWindDirText?: string;
+  upper850Temp?: number | null;
+  upper850WindSpeed?: number | null;
+  upper850WindDir?: number | null;
+  upper850WindDirText?: string;
+}
+
+export interface WeatherTrendSeries {
+  mode: 'recent24h' | 'daily';
+  points: WeatherTrendPoint[];
+  intervalMinutes: 10 | 60;
+  sourceLabel: string;
+  upperSourceLabel?: string;
+  latestObservedAt?: string;
+  hasUpper850: boolean;
+}
+
+interface Jma10MinPoint {
+  temp: number | null;
+  windSpeed: number | null;
+  windDirection: number | null;
+  windDirectionText: string;
+  precipitation1h: number | null;
+  sun1h: number | null;
+}
+
+interface Upper850HourlyPoint {
+  temp: number | null;
+  windSpeed: number | null;
+  windDirection: number | null;
+  windDirectionText: string;
+}
+
+const formatJstParts = (date: Date) => {
+  const jst = new Date(date.getTime() + 9 * 3600 * 1000);
+  const y = jst.getUTCFullYear();
+  const m = String(jst.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(jst.getUTCDate()).padStart(2, '0');
+  const hh = String(jst.getUTCHours()).padStart(2, '0');
+  const mm = String(jst.getUTCMinutes()).padStart(2, '0');
+  return {
+    dateStr: `${y}-${m}-${d}`,
+    ymd: `${y}${m}${d}`,
+    hour: jst.getUTCHours(),
+    minute: jst.getUTCMinutes(),
+    hh,
+    mm,
+    timestamp: `${y}-${m}-${d}T${hh}:${mm}`,
+  };
+};
+
+const parseJstTimestampToDate = (ts: string): Date => {
+  // "YYYY-MM-DDTHH:mm" -> Date
+  return new Date(`${ts}:00+09:00`);
+};
+
+const fetchJmaLatestTimeMs = async (): Promise<number> => {
+  try {
+    const res = await fetch('https://www.jma.go.jp/bosai/amedas/data/latest_time.txt');
+    if (res.ok) {
+      const txt = (await res.text()).trim();
+      const parsed = Date.parse(txt);
+      if (!Number.isNaN(parsed)) return parsed;
+    }
+  } catch {
+    // fallback to local clock
+  }
+  const now = Date.now();
+  return Math.floor(now / (10 * 60 * 1000)) * (10 * 60 * 1000);
+};
+
+async function fetchJmaBosaiBlocks(
+  bosaiCode: string,
+  ymdBlocks: Array<{ ymd: string; block: string }>
+): Promise<Record<string, Jma10MinPoint>> {
+  const result: Record<string, Jma10MinPoint> = {};
+  const urls = ymdBlocks.map(
+    ({ ymd, block }) => `https://www.jma.go.jp/bosai/amedas/data/point/${bosaiCode}/${ymd}_${block}.json`
+  );
+  const responses = await Promise.all(
+    urls.map(u =>
+      fetch(u)
+        .then(r => (r.ok ? r.json() : null))
+        .catch(() => null)
+    )
+  );
+
+  for (const json of responses) {
+    if (!json) continue;
+    for (const [timeKey, val] of Object.entries<any>(json)) {
+      if (timeKey.length < 12) continue;
+      const y = timeKey.slice(0, 4);
+      const m = timeKey.slice(4, 6);
+      const d = timeKey.slice(6, 8);
+      const hh = timeKey.slice(8, 10);
+      const mm = timeKey.slice(10, 12);
+      const ts = `${y}-${m}-${d}T${hh}:${mm}`;
+
+      const temp = typeof val.temp?.[0] === 'number' ? Math.round(val.temp[0] * 10) / 10 : null;
+      const windSpeed = typeof val.wind?.[0] === 'number' ? Math.round(val.wind[0] * 10) / 10 : null;
+      const windDir16 = typeof val.windDirection?.[0] === 'number' ? val.windDirection[0] : null;
+      const windDirection = windDir16 && windDir16 >= 1 && windDir16 <= 16 ? (windDir16 * 22.5) % 360 : null;
+      const windDirectionText =
+        windDirection !== null ? getWindDirectionText(windDirection) : windDir16 === 0 ? '静穏' : '-';
+      const precipitation1h =
+        typeof val.precipitation1h?.[0] === 'number' ? Math.round(val.precipitation1h[0] * 10) / 10 : null;
+      const sun1h = typeof val.sun1h?.[0] === 'number' ? Math.round(val.sun1h[0] * 10) / 10 : null;
+
+      if (temp === null && windSpeed === null) continue;
+      result[ts] = {
+        temp,
+        windSpeed,
+        windDirection,
+        windDirectionText,
+        precipitation1h,
+        sun1h,
+      };
+    }
+  }
+  return result;
+}
+
+async function fetchUpper850HourlyRange(
+  startDate: string,
+  endDate: string
+): Promise<{ map: Record<string, Upper850HourlyPoint>; modelLabel: string }> {
+  const params = `latitude=${SUMMIT_LAT}&longitude=${SUMMIT_LON}&start_date=${startDate}&end_date=${endDate}&hourly=temperature_850hPa,wind_speed_850hPa,wind_direction_850hPa&timezone=Asia%2FTokyo&wind_speed_unit=ms`;
+  const candidates = [
+    { url: `https://api.open-meteo.com/v1/forecast?${params}&models=jma_msm`, label: '上空850hPa 約1,500m (JMA MSM)' },
+    { url: `https://api.open-meteo.com/v1/forecast?${params}`, label: '上空850hPa 約1,500m (数値予報)' },
+  ];
+
+  for (const cand of candidates) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(cand.url, { signal: controller.signal });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const json = await res.json();
+      const times: string[] | undefined = json?.hourly?.time;
+      const temps: Array<number | null> | undefined = json?.hourly?.temperature_850hPa;
+      const winds: Array<number | null> | undefined = json?.hourly?.wind_speed_850hPa;
+      const dirs: Array<number | null> | undefined = json?.hourly?.wind_direction_850hPa;
+      if (!Array.isArray(times) || !Array.isArray(temps)) continue;
+
+      const hasAnyTemp = temps.some(v => typeof v === 'number');
+      if (!hasAnyTemp) continue;
+
+      const map: Record<string, Upper850HourlyPoint> = {};
+      for (let i = 0; i < times.length; i++) {
+        const ts = times[i]; // "YYYY-MM-DDTHH:00"
+        const t = typeof temps[i] === 'number' ? Math.round((temps[i] as number) * 10) / 10 : null;
+        const w = typeof winds?.[i] === 'number' ? Math.round((winds[i] as number) * 10) / 10 : null;
+        const d = typeof dirs?.[i] === 'number' ? Math.round(((dirs[i] as number) % 360 + 360) % 360) : null;
+        map[ts] = {
+          temp: t,
+          windSpeed: w,
+          windDirection: d,
+          windDirectionText: d !== null ? getWindDirectionText(d) : '-',
+        };
+      }
+      return { map, modelLabel: cand.label };
+    } catch {
+      // try next candidate
+    }
+  }
+  return { map: {}, modelLabel: '' };
+}
+
+const interpolateUpper850 = (
+  upperMap: Record<string, Upper850HourlyPoint>,
+  ts: string,
+  minute: number
+): Upper850HourlyPoint | null => {
+  const hourTs = `${ts.slice(0, 13)}:00`;
+  const cur = upperMap[hourTs];
+  if (!cur) return null;
+  if (minute === 0) return cur;
+
+  const nextDate = new Date(parseJstTimestampToDate(hourTs).getTime() + 3600 * 1000);
+  const nextTs = formatJstParts(nextDate).timestamp;
+  const nxt = upperMap[nextTs];
+  if (!nxt) return cur;
+
+  const ratio = minute / 60;
+  const temp =
+    cur.temp !== null && nxt.temp !== null
+      ? Math.round((cur.temp + (nxt.temp - cur.temp) * ratio) * 10) / 10
+      : cur.temp;
+  const windSpeed =
+    cur.windSpeed !== null && nxt.windSpeed !== null
+      ? Math.round((cur.windSpeed + (nxt.windSpeed - cur.windSpeed) * ratio) * 10) / 10
+      : cur.windSpeed;
+
+  return {
+    temp,
+    windSpeed,
+    windDirection: cur.windDirection,
+    windDirectionText: cur.windDirectionText,
+  };
+};
+
+// インメモリキャッシュ（直近24時間は5分保持、日別トレンドはセッション保持）
+let recent24hCache: { fetchedAt: number; data: WeatherTrendSeries } | null = null;
+const dailyTrendCache: Record<string, WeatherTrendSeries> = {};
+
+/**
+ * 直近24時間（10分刻み・気象庁防災アメダス本泊×沓形＋上空850hPa）の気象推移データを取得
+ */
+export const fetchRecent24hWeatherTrend = async (): Promise<WeatherTrendSeries | null> => {
+  if (recent24hCache && Date.now() - recent24hCache.fetchedAt < 5 * 60 * 1000) {
+    return recent24hCache.data;
+  }
+
+  try {
+    const latestMs = await fetchJmaLatestTimeMs();
+    const startMs = latestMs - 24 * 3600 * 1000;
+
+    // 対象範囲の3時間ブロック一覧を生成
+    const blockSet = new Map<string, { ymd: string; block: string }>();
+    for (let ms = startMs; ms <= latestMs; ms += 60 * 60 * 1000) {
+      const p = formatJstParts(new Date(ms));
+      const b = String(Math.floor(p.hour / 3) * 3).padStart(2, '0');
+      blockSet.set(`${p.ymd}_${b}`, { ymd: p.ymd, block: b });
+    }
+    const latestParts = formatJstParts(new Date(latestMs));
+    const startParts = formatJstParts(new Date(startMs));
+    const latestBlock = String(Math.floor(latestParts.hour / 3) * 3).padStart(2, '0');
+    blockSet.set(`${latestParts.ymd}_${latestBlock}`, { ymd: latestParts.ymd, block: latestBlock });
+    const ymdBlocks = Array.from(blockSet.values());
+
+    const [motoMap, kutsuMap, upperRes] = await Promise.all([
+      fetchJmaBosaiBlocks(BOSAI_MOTODOMARI, ymdBlocks),
+      fetchJmaBosaiBlocks(BOSAI_KUTSUGATA, ymdBlocks),
+      fetchUpper850HourlyRange(startParts.dateStr, latestParts.dateStr),
+    ]);
+
+    const hasAmedas = Object.keys(motoMap).length > 0 || Object.keys(kutsuMap).length > 0;
+    const hasUpper850 = Object.keys(upperRes.map).length > 0;
+
+    if (hasAmedas) {
+      // latest_time.txt より新しい10分観測値がすでにブロックJSONへ届いている場合はそちらまで伸ばす
+      let effectiveEndMs = latestMs;
+      for (const ts of [...Object.keys(motoMap), ...Object.keys(kutsuMap)]) {
+        const ms = parseJstTimestampToDate(ts).getTime();
+        if (!Number.isNaN(ms) && ms > effectiveEndMs && ms <= Date.now() + 5 * 60 * 1000) {
+          effectiveEndMs = ms;
+        }
+      }
+      const effectiveStartMs = effectiveEndMs - 24 * 3600 * 1000;
+
+      const points: WeatherTrendPoint[] = [];
+      let latestObservedAt: string | undefined;
+
+      for (let ms = effectiveStartMs; ms <= effectiveEndMs; ms += 10 * 60 * 1000) {
+        const p = formatJstParts(new Date(ms));
+        const m = motoMap[p.timestamp];
+        const k = kutsuMap[p.timestamp];
+        const u = hasUpper850 ? interpolateUpper850(upperRes.map, p.timestamp, p.minute) : null;
+
+        if (m || k) {
+          latestObservedAt = `${p.hh}:${p.mm}`;
+        }
+
+        points.push({
+          timestamp: p.timestamp,
+          dateStr: p.dateStr,
+          hour: p.hour,
+          minute: p.minute,
+          label: `${p.hh}:${p.mm}`,
+          motodomariTemp: m?.temp ?? null,
+          motodomariWindSpeed: m?.windSpeed ?? null,
+          motodomariWindDir: m?.windDirection ?? null,
+          motodomariWindDirText: m?.windDirectionText,
+          kutsugataTemp: k?.temp ?? null,
+          kutsugataWindSpeed: k?.windSpeed ?? null,
+          kutsugataWindDir: k?.windDirection ?? null,
+          kutsugataWindDirText: k?.windDirectionText,
+          upper850Temp: u?.temp ?? null,
+          upper850WindSpeed: u?.windSpeed ?? null,
+          upper850WindDir: u?.windDirection ?? null,
+          upper850WindDirText: u?.windDirectionText,
+        });
+      }
+
+      const series: WeatherTrendSeries = {
+        mode: 'recent24h',
+        points,
+        intervalMinutes: 10,
+        sourceLabel: '気象庁アメダス実測 (10分値)',
+        upperSourceLabel: hasUpper850 ? upperRes.modelLabel : undefined,
+        latestObservedAt,
+        hasUpper850,
+      };
+      recent24hCache = { fetchedAt: Date.now(), data: series };
+      return series;
+    }
+
+    // フォールバック: アメダス取得不可時はOpen-Meteoで直近24時間の1時間値を構築
+    const [omKutsuPrev, omKutsuCurr, omMotoPrev, omMotoCurr] = await Promise.all([
+      fetchSingleLocationHourlyWeather(KUTSUGATA_LAT, KUTSUGATA_LON, startParts.dateStr),
+      startParts.dateStr !== latestParts.dateStr
+        ? fetchSingleLocationHourlyWeather(KUTSUGATA_LAT, KUTSUGATA_LON, latestParts.dateStr)
+        : Promise.resolve<Record<string, StationHourlyRaw>>({}),
+      fetchSingleLocationHourlyWeather(MOTODOMARI_LAT, MOTODOMARI_LON, startParts.dateStr),
+      startParts.dateStr !== latestParts.dateStr
+        ? fetchSingleLocationHourlyWeather(MOTODOMARI_LAT, MOTODOMARI_LON, latestParts.dateStr)
+        : Promise.resolve<Record<string, StationHourlyRaw>>({}),
+    ]);
+
+    const points: WeatherTrendPoint[] = [];
+    for (let ms = startMs; ms <= latestMs; ms += 60 * 60 * 1000) {
+      const p = formatJstParts(new Date(ms));
+      const hhKey = `${p.hh}:00`;
+      const isStartDay = p.dateStr === startParts.dateStr;
+      const m = isStartDay ? omMotoPrev[hhKey] : omMotoCurr[hhKey];
+      const k = isStartDay ? omKutsuPrev[hhKey] : omKutsuCurr[hhKey];
+      const u = hasUpper850 ? upperRes.map[`${p.dateStr}T${hhKey}`] : null;
+      points.push({
+        timestamp: `${p.dateStr}T${hhKey}`,
+        dateStr: p.dateStr,
+        hour: p.hour,
+        minute: 0,
+        label: hhKey,
+        motodomariTemp: m?.temp ?? null,
+        motodomariWindSpeed: m?.windSpeed ?? null,
+        motodomariWindDir: m ? m.windDirection : null,
+        motodomariWindDirText: m?.windDirectionText,
+        kutsugataTemp: k?.temp ?? null,
+        kutsugataWindSpeed: k?.windSpeed ?? null,
+        kutsugataWindDir: k ? k.windDirection : null,
+        kutsugataWindDirText: k?.windDirectionText,
+        upper850Temp: u?.temp ?? null,
+        upper850WindSpeed: u?.windSpeed ?? null,
+        upper850WindDir: u?.windDirection ?? null,
+        upper850WindDirText: u?.windDirectionText,
+      });
+    }
+
+    const fallbackSeries: WeatherTrendSeries = {
+      mode: 'recent24h',
+      points,
+      intervalMinutes: 60,
+      sourceLabel: 'Open-Meteo JMA MSM (1時間値)',
+      upperSourceLabel: hasUpper850 ? upperRes.modelLabel : undefined,
+      latestObservedAt: `${latestParts.hh}:00`,
+      hasUpper850,
+    };
+    recent24hCache = { fetchedAt: Date.now(), data: fallbackSeries };
+    return fallbackSeries;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * 指定日（00:00〜23:50 / 00:00〜23:00）の気象推移データを取得（アーカイブ画面用）
+ * - 直近10日以内は防災アメダス10分実測を最優先
+ * - それ以前は既存の1時間別アメダス実測/キャリブレーション済みデータを使用
+ * - 取得可能な日付では上空850hPa（約1,500m）を重ね合わせ
+ */
+export const fetchDailyWeatherTrend = async (dateStr: string): Promise<WeatherTrendSeries | null> => {
+  const todayStr = formatJstParts(new Date()).dateStr;
+  if (dateStr !== todayStr && dailyTrendCache[dateStr]) {
+    return dailyTrendCache[dateStr];
+  }
+
+  try {
+    const diffDays = (Date.now() - new Date(`${dateStr}T00:00:00+09:00`).getTime()) / (1000 * 3600 * 24);
+    const upperPromise =
+      diffDays >= -2 && diffDays <= 92
+        ? fetchUpper850HourlyRange(dateStr, dateStr)
+        : Promise.resolve<{ map: Record<string, Upper850HourlyPoint>; modelLabel: string }>({
+            map: {},
+            modelLabel: '',
+          });
+
+    // 直近10日以内は防災アメダス10分刻み実測を優先
+    if (diffDays >= -1 && diffDays <= 10.5) {
+      const ymd = dateStr.replace(/-/g, '');
+      const ymdBlocks = ['00', '03', '06', '09', '12', '15', '18', '21'].map(block => ({ ymd, block }));
+      const [motoMap, kutsuMap, upperRes] = await Promise.all([
+        fetchJmaBosaiBlocks(BOSAI_MOTODOMARI, ymdBlocks),
+        fetchJmaBosaiBlocks(BOSAI_KUTSUGATA, ymdBlocks),
+        upperPromise,
+      ]);
+
+      const hasAmedas = Object.keys(motoMap).length > 0 || Object.keys(kutsuMap).length > 0;
+      const hasUpper850 = Object.keys(upperRes.map).length > 0;
+
+      if (hasAmedas) {
+        const points: WeatherTrendPoint[] = [];
+        let latestObservedAt: string | undefined;
+
+        for (let h = 0; h < 24; h++) {
+          for (let min = 0; min < 60; min += 10) {
+            const hh = String(h).padStart(2, '0');
+            const mm = String(min).padStart(2, '0');
+            const ts = `${dateStr}T${hh}:${mm}`;
+            const m = motoMap[ts];
+            const k = kutsuMap[ts];
+            const u = hasUpper850 ? interpolateUpper850(upperRes.map, ts, min) : null;
+            if (m || k) latestObservedAt = `${hh}:${mm}`;
+
+            points.push({
+              timestamp: ts,
+              dateStr,
+              hour: h,
+              minute: min,
+              label: `${hh}:${mm}`,
+              motodomariTemp: m?.temp ?? null,
+              motodomariWindSpeed: m?.windSpeed ?? null,
+              motodomariWindDir: m?.windDirection ?? null,
+              motodomariWindDirText: m?.windDirectionText,
+              kutsugataTemp: k?.temp ?? null,
+              kutsugataWindSpeed: k?.windSpeed ?? null,
+              kutsugataWindDir: k?.windDirection ?? null,
+              kutsugataWindDirText: k?.windDirectionText,
+              upper850Temp: u?.temp ?? null,
+              upper850WindSpeed: u?.windSpeed ?? null,
+              upper850WindDir: u?.windDirection ?? null,
+              upper850WindDirText: u?.windDirectionText,
+            });
+          }
+        }
+
+        const series: WeatherTrendSeries = {
+          mode: 'daily',
+          points,
+          intervalMinutes: 10,
+          sourceLabel: '気象庁アメダス実測 (10分値)',
+          upperSourceLabel: hasUpper850 ? upperRes.modelLabel : undefined,
+          latestObservedAt,
+          hasUpper850,
+        };
+        if (dateStr !== todayStr) dailyTrendCache[dateStr] = series;
+        return series;
+      }
+    }
+
+    // 10日より前または防災JSON取得不可時は既存の1時間別データを利用
+    const [hourlyMap, upperRes] = await Promise.all([
+      fetchHourlyWeatherData(0, 0, dateStr),
+      upperPromise,
+    ]);
+    const hasUpper850 = Object.keys(upperRes.map).length > 0;
+
+    const points: WeatherTrendPoint[] = [];
+    for (let h = 0; h < 24; h++) {
+      const hh = String(h).padStart(2, '0');
+      const hhKey = `${hh}:00`;
+      const ts = `${dateStr}T${hhKey}`;
+      const item = hourlyMap[hhKey] || hourlyMap[hh];
+      const m = item?.motodomari;
+      const k = item?.kutsugata;
+      const u = hasUpper850 ? upperRes.map[ts] : null;
+
+      const resolveDir = (station?: { windDirection?: number; windDirectionText?: string }, fallbackDir?: number) => {
+        if (!station) return null;
+        if (typeof station.windDirection === 'number') return station.windDirection;
+        if (station.windDirectionText && station.windDirectionText in DIR_TO_DEG) {
+          return DIR_TO_DEG[station.windDirectionText];
+        }
+        return typeof fallbackDir === 'number' ? fallbackDir : null;
+      };
+
+      points.push({
+        timestamp: ts,
+        dateStr,
+        hour: h,
+        minute: 0,
+        label: hhKey,
+        motodomariTemp: m?.temp ?? item?.temp ?? null,
+        motodomariWindSpeed: m?.windSpeed ?? item?.windSpeed ?? null,
+        motodomariWindDir: m ? resolveDir(m, item?.windDirection) : item?.windDirection ?? null,
+        motodomariWindDirText: m?.windDirectionText ?? item?.windDirectionText,
+        kutsugataTemp: k?.temp ?? null,
+        kutsugataWindSpeed: k?.windSpeed ?? null,
+        kutsugataWindDir: k ? resolveDir(k, item?.windDirection) : null,
+        kutsugataWindDirText: k?.windDirectionText,
+        upper850Temp: u?.temp ?? null,
+        upper850WindSpeed: u?.windSpeed ?? null,
+        upper850WindDir: u?.windDirection ?? null,
+        upper850WindDirText: u?.windDirectionText,
+      });
+    }
+
+    const hasAnyPoint = points.some(p => p.motodomariTemp !== null || p.kutsugataTemp !== null);
+    if (!hasAnyPoint) return null;
+
+    const series: WeatherTrendSeries = {
+      mode: 'daily',
+      points,
+      intervalMinutes: 60,
+      sourceLabel: '気象庁アメダス (1時間値・日別実測整合)',
+      upperSourceLabel: hasUpper850 ? upperRes.modelLabel : undefined,
+      latestObservedAt: '23:00',
+      hasUpper850,
+    };
+    if (dateStr !== todayStr) dailyTrendCache[dateStr] = series;
+    return series;
+  } catch {
+    return null;
+  }
+};
 
 export const fetchCurrentWeather = async (): Promise<{
   kutsugata: CurrentWeather | null;
   motodomari: CurrentWeather | null;
 }> => {
-  const fetchNow = async (lat: number, lon: number): Promise<CurrentWeather | null> => {
+  // 1. 気象庁防災アメダス最新10分実測を最優先で取得
+  try {
+    const latestMs = await fetchJmaLatestTimeMs();
+    const p = formatJstParts(new Date(latestMs));
+    const prevBlockDate = new Date(latestMs - 3 * 3600 * 1000);
+    const pPrev = formatJstParts(prevBlockDate);
+    const currBlock = String(Math.floor(p.hour / 3) * 3).padStart(2, '0');
+    const prevBlock = String(Math.floor(pPrev.hour / 3) * 3).padStart(2, '0');
+    const blocks =
+      p.ymd === pPrev.ymd && currBlock === prevBlock
+        ? [{ ymd: p.ymd, block: currBlock }]
+        : [
+            { ymd: pPrev.ymd, block: prevBlock },
+            { ymd: p.ymd, block: currBlock },
+          ];
+
+    const [kutsuMap, motoMap] = await Promise.all([
+      fetchJmaBosaiBlocks(BOSAI_KUTSUGATA, blocks),
+      fetchJmaBosaiBlocks(BOSAI_MOTODOMARI, blocks),
+    ]);
+
+    const pickLatest = (
+      map: Record<string, Jma10MinPoint>,
+      elevationM: number,
+      fallbackSun?: number | null
+    ): CurrentWeather | null => {
+      const keys = Object.keys(map).sort();
+      for (let i = keys.length - 1; i >= 0; i--) {
+        const ts = keys[i];
+        const pt = map[ts];
+        if (pt.temp === null && pt.windSpeed === null) continue;
+        const hr = parseInt(ts.slice(11, 13), 10);
+        const sun = pt.sun1h ?? fallbackSun ?? undefined;
+        const desc = getHourlyDescriptionFromAmedas(pt.precipitation1h ?? 0, sun, hr);
+        return {
+          temp: pt.temp ?? 0,
+          windSpeed: pt.windSpeed ?? 0,
+          windDirection: pt.windDirection,
+          windDirectionText: pt.windDirectionText,
+          weatherText: desc.text,
+          weatherEmoji: desc.emoji,
+          observedAt: ts.slice(11, 16),
+          source: 'amedas',
+          elevationM,
+        };
+      }
+      return null;
+    };
+
+    const latestKutsuKey = Object.keys(kutsuMap).sort().pop();
+    const kutsuSun = latestKutsuKey ? kutsuMap[latestKutsuKey]?.sun1h : null;
+    const amedasKutsu = pickLatest(kutsuMap, 14);
+    const amedasMoto = pickLatest(motoMap, 30, kutsuSun);
+
+    if (amedasKutsu || amedasMoto) {
+      return { kutsugata: amedasKutsu, motodomari: amedasMoto };
+    }
+  } catch {
+    // fallback to Open-Meteo below
+  }
+
+  // 2. フォールバック: Open-Meteo 現在値
+  const fetchNow = async (lat: number, lon: number, elevationM: number): Promise<CurrentWeather | null> => {
     try {
       const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true&wind_speed_unit=ms&timezone=Asia%2FTokyo`;
       const response = await fetch(url);
@@ -1254,9 +1845,13 @@ export const fetchCurrentWeather = async (): Promise<{
       return {
         temp: cw.temperature,
         windSpeed,
+        windDirection: typeof cw.winddirection === 'number' ? cw.winddirection : null,
         windDirectionText: getWindDirectionText(cw.winddirection),
         weatherText: desc.text,
         weatherEmoji: desc.emoji,
+        observedAt: typeof cw.time === 'string' ? cw.time.slice(11, 16) : undefined,
+        source: 'open_meteo',
+        elevationM,
       };
     } catch {
       return null;
@@ -1264,8 +1859,8 @@ export const fetchCurrentWeather = async (): Promise<{
   };
 
   const [kutsugata, motodomari] = await Promise.all([
-    fetchNow(KUTSUGATA_LAT, KUTSUGATA_LON),
-    fetchNow(MOTODOMARI_LAT, MOTODOMARI_LON),
+    fetchNow(KUTSUGATA_LAT, KUTSUGATA_LON, 14),
+    fetchNow(MOTODOMARI_LAT, MOTODOMARI_LON, 30),
   ]);
 
   return { kutsugata, motodomari };

@@ -23,7 +23,12 @@ import {
   getEffectiveElevation,
   isValidCameraAnalysis,
 } from '../hooks/useCameraAnalysis';
-import { fetchWeatherData, type WeatherData } from '../utils/weatherApi';
+import {
+  fetchWeatherData,
+  fetchDailyWeatherTrend,
+  type WeatherData,
+  type WeatherTrendSeries,
+} from '../utils/weatherApi';
 import { getCamImageUrl } from '../utils/camUrl';
 import {
   fetchCamHistory,
@@ -41,6 +46,7 @@ import {
 import { InactiveCamerasNotice } from './InactiveCamerasNotice';
 import { CameraAiAdminPanel } from './CameraAiAdminPanel';
 import { CameraAiMatrixTable } from './CameraAiMatrixTable';
+import { WeatherTrendChart } from './WeatherTrendChart';
 
 export interface LiveCamPoCPanelProps {
   isAdmin?: boolean;
@@ -101,6 +107,9 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
 
   const [weatherMap, setWeatherMap] = useState<Record<string, WeatherData>>({});
   const [isLoadingWeather, setIsLoadingWeather] = useState(false);
+  const [dailyTrend, setDailyTrend] = useState<WeatherTrendSeries | null>(null);
+  const [isLoadingTrend, setIsLoadingTrend] = useState(false);
+  const [showTrendChart, setShowTrendChart] = useState(true);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
@@ -151,6 +160,26 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
     };
     void loadW();
   }, [firstAvailableDate, lastAvailableDate]);
+
+  // 選択日の気象推移データ（気温・風速・風向＋上空850hPa）を取得
+  useEffect(() => {
+    let active = true;
+    const loadTrend = async () => {
+      setIsLoadingTrend(true);
+      try {
+        const series = await fetchDailyWeatherTrend(selectedDate);
+        if (active) setDailyTrend(series);
+      } catch {
+        if (active) setDailyTrend(null);
+      } finally {
+        if (active) setIsLoadingTrend(false);
+      }
+    };
+    void loadTrend();
+    return () => {
+      active = false;
+    };
+  }, [selectedDate]);
 
   // ストレージ使用量概算（管理者パネル表示用）
   const storageStats = useMemo(() => {
@@ -822,24 +851,55 @@ export const LiveCamPoCPanel: React.FC<LiveCamPoCPanelProps> = ({ isAdmin = fals
             borderTop: '1px solid var(--border-color)',
             display: 'flex',
             alignItems: 'center',
+            justifyContent: 'space-between',
             flexWrap: 'wrap',
-            gap: '1.15rem',
+            gap: '0.65rem 1.15rem',
             fontSize: '0.88rem',
             color: 'var(--text-secondary)',
           }}
         >
-          <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>アメダス気象</span>
-          {currentWeather ? (
-            <>
-              <span>最高 <strong style={{ color: 'var(--text-primary)' }}>{currentWeather.tempMax}℃</strong> ／ 最低 <strong style={{ color: 'var(--text-primary)' }}>{currentWeather.tempMin}℃</strong></span>
-              <span>降水 <strong style={{ color: currentWeather.precipitation > 0 ? '#2563eb' : 'var(--text-primary)' }}>{currentWeather.precipitation} mm</strong></span>
-              <span>最大風速 <strong style={{ color: 'var(--text-primary)' }}>{currentWeather.windSpeedMax} m/s</strong>（{getWindDirString(currentWeather.windDirection)}）</span>
-              <span>日照 <strong style={{ color: 'var(--text-primary)' }}>{currentWeather.sunshineDuration ?? '-'} h</strong></span>
-            </>
-          ) : (
-            <span>{isLoadingWeather ? '気象データ読込中...' : '気象データなし'}</span>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.55rem 1.15rem' }}>
+            <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>アメダス気象</span>
+            {currentWeather ? (
+              <>
+                <span>最高 <strong style={{ color: 'var(--text-primary)' }}>{currentWeather.tempMax}℃</strong> ／ 最低 <strong style={{ color: 'var(--text-primary)' }}>{currentWeather.tempMin}℃</strong></span>
+                <span>降水 <strong style={{ color: currentWeather.precipitation > 0 ? '#2563eb' : 'var(--text-primary)' }}>{currentWeather.precipitation} mm</strong></span>
+                <span>最大風速 <strong style={{ color: 'var(--text-primary)' }}>{currentWeather.windSpeedMax} m/s</strong>（{getWindDirString(currentWeather.windDirection)}）</span>
+                <span>日照 <strong style={{ color: 'var(--text-primary)' }}>{currentWeather.sunshineDuration ?? '-'} h</strong></span>
+              </>
+            ) : (
+              <span>{isLoadingWeather ? '気象データ読込中...' : '気象データなし'}</span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowTrendChart(v => !v)}
+            style={{
+              padding: '0.24rem 0.62rem',
+              borderRadius: '7px',
+              border: '1px solid var(--border-color)',
+              backgroundColor: 'var(--bg-primary)',
+              color: 'var(--text-secondary)',
+              fontSize: '0.78rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            {showTrendChart ? '推移グラフを隠す' : '気温・風推移グラフを表示'}
+          </button>
         </div>
+
+        {showTrendChart && (
+          <WeatherTrendChart
+            series={dailyTrend}
+            isLoading={isLoadingTrend}
+            title="1日の気温・風向・風速推移"
+            selectedHour={selectedHourFilter}
+            selectableHours={activeTimesForSelectedDate}
+            onSelectHour={setSelectedHourFilter}
+            compact
+          />
+        )}
       </section>
 
       {/* ===== ブロック2：時間帯 × 地点 視界一覧（1日の俯瞰＆時刻ナビ） ===== */}
