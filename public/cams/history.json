@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-20T10:07:14.974785+09:00",
+  "updatedAt": "2026-12-20T10:19:37.180377+09:00",
   "cameras": {
     "oshidomari": {
       "name": "鴛泊（本泊・北）",
@@ -42,36 +42,36 @@
     "oshidomari": {
       "status": "active",
       "lastValidAt": "2026-12-20 10:00",
-      "updatedAt": "2026-12-20T10:07:14.974785+09:00"
+      "updatedAt": "2026-12-20T10:19:37.180377+09:00"
     },
     "ferry": {
       "status": "active",
       "lastValidAt": "2026-12-20 10:00",
-      "updatedAt": "2026-12-20T10:07:14.974785+09:00"
+      "updatedAt": "2026-12-20T10:19:37.180377+09:00"
     },
     "himenuma": {
       "status": "seasonal_closed",
       "since": "2026-11-09",
       "note": "冬季配信終了のため休止中",
       "lastValidAt": "2026-11-09 10:00",
-      "updatedAt": "2026-12-20T10:07:14.974785+09:00"
+      "updatedAt": "2026-12-20T10:19:37.180377+09:00"
     },
     "kutsugata": {
       "status": "offline",
       "note": "配信一時停止中または取得失敗（復旧確認中）",
       "lastValidAt": "2026-12-19 17:00",
-      "updatedAt": "2026-12-20T10:07:14.974785+09:00"
+      "updatedAt": "2026-12-20T10:19:37.180377+09:00"
     },
     "otadomari": {
       "status": "active",
       "lastValidAt": "2026-12-20 10:00",
-      "updatedAt": "2026-12-20T10:07:14.974785+09:00"
+      "updatedAt": "2026-12-20T10:19:37.180377+09:00"
     },
     "senposhi": {
       "status": "blackout",
       "note": "カメラ映像の暗転・無信号を検知（復旧確認中）",
       "lastValidAt": "2026-12-15 12:00",
-      "updatedAt": "2026-12-20T10:07:14.974785+09:00"
+      "updatedAt": "2026-12-20T10:19:37.180377+09:00"
     }
   },
   "records": {
