@@ -295,6 +295,21 @@ export const LiveCamArchivePage: React.FC = () => {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))', gap: '1.25rem' }}>
               {recordedHours.map(hr => {
                 const hrRec = selectedDateRecords[hr] || {};
+                const recordedInHour = new Set<string>(
+                  Object.keys(hrRec).filter(k => k !== 'timestamp' && !!hrRec[k])
+                );
+                const hourCameras = partitionCamerasForDisplay(ALL_ARCHIVE_CAMERAS, {
+                  dateStr: selectedDate,
+                  history,
+                  recordedCamIds: recordedInHour,
+                  selectedHour: hr,
+                }).visible;
+                const camCols =
+                  hourCameras.length <= 1
+                    ? '1fr'
+                    : hourCameras.length === 2 || hourCameras.length === 4
+                    ? 'repeat(2, 1fr)'
+                    : 'repeat(3, 1fr)';
                 return (
                   <div
                     key={hr}
@@ -322,19 +337,11 @@ export const LiveCamArchivePage: React.FC = () => {
 
                     <div style={{
                       display: 'grid',
-                      gridTemplateColumns:
-                        (selectedDate === '2026-10-28' && parseInt(hr, 10) <= 13 && !hrRec.ferry
-                          ? activeCamerasForDate.filter(c => c.isCore).length
-                          : activeCamerasForDate.length) === 4
-                          ? 'repeat(2, 1fr)'
-                          : 'repeat(3, 1fr)',
+                      gridTemplateColumns: camCols,
                       gap: '2px',
                       backgroundColor: 'var(--border-color)'
                     }}>
-                      {(selectedDate === '2026-10-28' && parseInt(hr, 10) <= 13 && !hrRec.ferry
-                        ? activeCamerasForDate.filter(c => c.isCore)
-                        : activeCamerasForDate
-                      ).map(cam => {
+                      {hourCameras.map(cam => {
                         const camPath = hrRec[cam.id];
                         return (
                           <div

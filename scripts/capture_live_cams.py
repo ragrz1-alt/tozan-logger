@@ -336,9 +336,57 @@ def get_recent_camera_hashes(cams_dir, course_id, max_days=7, max_files=12):
         pass
     return hashes
 
+def is_pc_error_screen_image(im):
+    """
+    配信元PCのOBS背景＋スマカメ視聴停止ダイアログ等の非カメラ画面を検知する。
+    （全アーカイブ9,315枚検証済: 正常実景は lg<=0.21, cw=0.00, tb=0.00 / PCエラー画面は lg=1.00, cw=0.82, tb=1.00）
+    """
+    rgb = im.convert("RGB")
+    w, h = rgb.size
+    if w < 100 or h < 60:
+        return False, ""
+    px = rgb.load()
+    step = max(2, min(4, w // 200))
+
+    # 1. 左側の OBS ダークグレー UI 領域
+    lg_tot = lg_hit = 0
+    for y in range(int(h * 0.10), int(h * 0.55), step):
+        for x in range(int(w * 0.02), int(w * 0.24), step):
+            r, g, b = px[x, y]
+            lg_tot += 1
+            if 50 <= r <= 90 and 50 <= g <= 90 and 50 <= b <= 90 and abs(r - g) <= 6 and abs(g - b) <= 6:
+                lg_hit += 1
+    lg = lg_hit / max(1, lg_tot)
+    if lg < 0.70:
+        return False, ""
+
+    # 2. 中央の白ダイアログ領域
+    cw_tot = cw_hit = 0
+    for y in range(int(h * 0.32), int(h * 0.64), step):
+        for x in range(int(w * 0.35), int(w * 0.68), step):
+            r, g, b = px[x, y]
+            cw_tot += 1
+            if r > 235 and g > 235 and b > 235:
+                cw_hit += 1
+    cw = cw_hit / max(1, cw_tot)
+
+    # 3. 上部中央のスマカメ暗転ウィンドウ領域
+    tb_tot = tb_hit = 0
+    for y in range(int(h * 0.06), int(h * 0.22), step):
+        for x in range(int(w * 0.40), int(w * 0.64), step):
+            r, g, b = px[x, y]
+            tb_tot += 1
+            if r < 15 and g < 15 and b < 15:
+                tb_hit += 1
+    tb = tb_hit / max(1, tb_tot)
+
+    if cw >= 0.50 or tb >= 0.80:
+        return True, f"pc_error_screen(lg={lg:.2f}, cw={cw:.2f}, tb={tb:.2f})"
+    return False, ""
+
 def is_blackout_or_invalid_frame(image_path):
     """
-    真っ暗（無信号・電源OFFノイズ）や全面単色エラー画面を検知する。
+    真っ暗（無信号・電源OFFノイズ）、全面単色エラー画面、配信元PCエラーダイアログ画面を検知する。
     (実測: 無信号暗転フレームは mean≈20.8, p99≈27, max≈35, std≈2.5 / 夜間正常フレームは街灯・文字で max≈245〜255)
     """
     try:
@@ -364,6 +412,9 @@ def is_blackout_or_invalid_frame(image_path):
                 return True, f"blackout(mean={mean:.1f}, p99={p99}, std={stddev:.1f})"
             if stddev <= 3.0:
                 return True, f"solid_frame(mean={mean:.1f}, std={stddev:.1f})"
+            is_pc_err, pc_reason = is_pc_error_screen_image(im)
+            if is_pc_err:
+                return True, pc_reason
     except Exception as e:
         print(f"[DEBUG] フレーム暗転チェック例外: {e}")
     return False, "ok"

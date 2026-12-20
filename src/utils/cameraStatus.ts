@@ -92,6 +92,19 @@ export function partitionCamerasForDisplay<T extends { id: string; isCore?: bool
   const visible: T[] = [];
   const inactive: InactiveCameraInfo<T>[] = [];
 
+  const dayRec = dateStr && history?.records?.[dateStr] ? history.records[dateStr] : undefined;
+  const dayValidHours = dayRec
+    ? Object.keys(dayRec)
+        .filter(
+          hr =>
+            /^\d{2}$/.test(hr) &&
+            dayRec[hr] &&
+            typeof dayRec[hr] === 'object' &&
+            Object.keys(dayRec[hr]).some(k => k !== 'timestamp' && !!dayRec[hr][k])
+        )
+        .sort()
+    : [];
+
   for (const cam of candidateCameras) {
     const hasRecordedImage = Boolean(recordedCamIds?.has(cam.id));
     if (hasRecordedImage) {
@@ -142,6 +155,44 @@ export function partitionCamerasForDisplay<T extends { id: string; isCore?: bool
           since: stEntry?.since,
         });
         continue;
+      }
+    }
+
+    // 対象日に他カメラが2時間帯以上記録されている場合、終日未記録や連続未記録（単発ではない欠損）は空カードを出さず退避する
+    if (dayRec && dayValidHours.length >= 2) {
+      const hasAnyInDay = dayValidHours.some(hr => Boolean(dayRec[hr]?.[cam.id]));
+      if (!hasAnyInDay) {
+        inactive.push({
+          camera: cam,
+          status: 'offline',
+          badgeText: '⏸️ 終日未記録',
+          reasonText: 'この日は終日記録がありません（配信停止・不具合等）',
+          lastValidAt: stEntry?.lastValidAt,
+        });
+        continue;
+      }
+
+      if (selectedHour && dayValidHours.includes(selectedHour)) {
+        const idx = dayValidHours.indexOf(selectedHour);
+        let consecutiveMissing = 1;
+        for (let i = idx - 1; i >= 0; i--) {
+          if (dayRec[dayValidHours[i]]?.[cam.id]) break;
+          consecutiveMissing++;
+        }
+        for (let i = idx + 1; i < dayValidHours.length; i++) {
+          if (dayRec[dayValidHours[i]]?.[cam.id]) break;
+          consecutiveMissing++;
+        }
+        if (consecutiveMissing >= 2) {
+          inactive.push({
+            camera: cam,
+            status: 'offline',
+            badgeText: '⏸️ 連続未記録',
+            reasonText: `${consecutiveMissing}時間連続で未記録のため非表示`,
+            lastValidAt: stEntry?.lastValidAt,
+          });
+          continue;
+        }
       }
     }
 
@@ -205,6 +256,56 @@ export async function detectImageBlackoutFromDataUrl(
               reason: `単色エラー画面検出 (mean=${mean.toFixed(1)}, std=${std.toFixed(1)})`,
             });
             return;
+          }
+
+          // OBS＋スマカメ視聴停止ダイアログ等の配信元PCエラー画面検出
+          let lgTot = 0;
+          let lgHit = 0;
+          for (let y = Math.floor(h * 0.10); y < Math.floor(h * 0.55); y++) {
+            for (let x = Math.floor(w * 0.02); x < Math.floor(w * 0.24); x++) {
+              const off = (y * w + x) * 4;
+              const r = data[off];
+              const g = data[off + 1];
+              const b = data[off + 2];
+              lgTot++;
+              if (r >= 50 && r <= 90 && g >= 50 && g <= 90 && b >= 50 && b <= 90 && Math.abs(r - g) <= 6 && Math.abs(g - b) <= 6) {
+                lgHit++;
+              }
+            }
+          }
+          const lg = lgHit / Math.max(1, lgTot);
+          if (lg >= 0.70) {
+            let cwTot = 0;
+            let cwHit = 0;
+            for (let y = Math.floor(h * 0.32); y < Math.floor(h * 0.64); y++) {
+              for (let x = Math.floor(w * 0.35); x < Math.floor(w * 0.68); x++) {
+                const off = (y * w + x) * 4;
+                cwTot++;
+                if (data[off] > 235 && data[off + 1] > 235 && data[off + 2] > 235) {
+                  cwHit++;
+                }
+              }
+            }
+            let tbTot = 0;
+            let tbHit = 0;
+            for (let y = Math.floor(h * 0.06); y < Math.floor(h * 0.22); y++) {
+              for (let x = Math.floor(w * 0.40); x < Math.floor(w * 0.64); x++) {
+                const off = (y * w + x) * 4;
+                tbTot++;
+                if (data[off] < 15 && data[off + 1] < 15 && data[off + 2] < 15) {
+                  tbHit++;
+                }
+              }
+            }
+            const cw = cwHit / Math.max(1, cwTot);
+            const tb = tbHit / Math.max(1, tbTot);
+            if (cw >= 0.50 || tb >= 0.80) {
+              resolve({
+                isInvalid: true,
+                reason: `配信元PCエラー画面検出 (lg=${lg.toFixed(2)}, cw=${cw.toFixed(2)}, tb=${tb.toFixed(2)})`,
+              });
+              return;
+            }
           }
           resolve({ isInvalid: false, reason: 'ok' });
         } catch {
