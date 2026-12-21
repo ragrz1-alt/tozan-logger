@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-21T12:07:00.164650+09:00",
+  "updatedAt": "2026-12-21T13:07:00.657263+09:00",
   "cameras": {
     "oshidomari": {
       "name": "鴛泊（本泊・北）",
@@ -41,41 +41,41 @@
   "cameraStatus": {
     "oshidomari": {
       "status": "active",
-      "lastValidAt": "2026-12-21 12:00",
-      "updatedAt": "2026-12-21T12:07:00.164650+09:00"
+      "lastValidAt": "2026-12-21 13:00",
+      "updatedAt": "2026-12-21T13:07:00.657263+09:00"
     },
     "ferry": {
       "status": "active",
-      "lastValidAt": "2026-12-21 12:00",
-      "updatedAt": "2026-12-21T12:07:00.164650+09:00"
+      "lastValidAt": "2026-12-21 13:00",
+      "updatedAt": "2026-12-21T13:07:00.657263+09:00"
     },
     "himenuma": {
       "status": "seasonal_closed",
       "since": "2026-11-09",
       "note": "冬季配信終了のため休止中",
       "lastValidAt": "2026-11-09 10:00",
-      "updatedAt": "2026-12-21T12:07:00.164650+09:00"
+      "updatedAt": "2026-12-21T13:07:00.657263+09:00"
     },
     "kutsugata": {
       "status": "offline",
       "note": "配信一時停止中または取得失敗（復旧確認中）",
       "lastValidAt": "2026-12-19 17:00",
-      "updatedAt": "2026-12-21T12:07:00.164650+09:00"
+      "updatedAt": "2026-12-21T13:07:00.657263+09:00"
     },
     "otadomari": {
       "status": "blackout",
       "note": "カメラ映像の暗転・無信号を検知（復旧確認中）",
       "lastValidAt": "2026-12-20 06:00",
-      "updatedAt": "2026-12-21T12:07:00.164650+09:00"
+      "updatedAt": "2026-12-21T13:07:00.657263+09:00"
     },
     "senposhi": {
       "status": "monitoring",
-      "health": "blackout",
+      "health": "monitoring_skip",
       "since": "2026-12-15",
       "note": "配信側の映像暗転につき復旧待ち（正常映像を検知次第自動復帰）",
       "lastValidAt": "2026-12-15 12:00",
-      "lastCheckedAt": "2026-12-21T12:07:00.164650+09:00",
-      "updatedAt": "2026-12-21T12:07:00.164650+09:00"
+      "lastCheckedAt": "2026-12-21T13:07:00.657263+09:00",
+      "updatedAt": "2026-12-21T13:07:00.657263+09:00"
     }
   },
   "records": {
@@ -18189,6 +18189,11 @@
         "timestamp": "2026-12-21T12:07:00.164650+09:00",
         "ferry": "cams/2026-12-21/12_ferry.jpg",
         "oshidomari": "cams/2026-12-21/12_oshidomari.jpg"
+      },
+      "13": {
+        "timestamp": "2026-12-21T13:07:00.657263+09:00",
+        "ferry": "cams/2026-12-21/13_ferry.jpg",
+        "oshidomari": "cams/2026-12-21/13_oshidomari.jpg"
       }
     }
   }
