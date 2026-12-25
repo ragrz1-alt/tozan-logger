@@ -102,15 +102,15 @@ function classifyRetryableError(err) {
   const msg = raw.toLowerCase();
 
   if (msg.includes('404') || msg.includes('not found')) {
-    return { action: 'switch_model', waitMs: 0 };
+    return { action: 'switch_model', waitMs: 0, dailyExhausted: false };
   }
 
   if (msg.includes('429') || msg.includes('resource_exhausted') || msg.includes('quota')) {
     if (msg.includes('perday') || msg.includes('per_day') || msg.includes('daily')) {
-      return { action: 'switch_model', waitMs: 0 };
+      return { action: 'switch_model', waitMs: 0, dailyExhausted: true };
     }
     // 分次(RPM/TPM)制限の場合は指定秒数待ってから同一モデルで粘る
-    return { action: 'retry_then_switch', waitMs: parseRetryDelayMs(raw) };
+    return { action: 'retry_then_switch', waitMs: parseRetryDelayMs(raw), dailyExhausted: false };
   }
 
   const isTransient =
@@ -129,8 +129,8 @@ function classifyRetryableError(err) {
     msg.includes('eai_again') ||
     msg.includes('und_err');
   return isTransient
-    ? { action: 'retry_then_switch', waitMs: 5000 }
-    : { action: 'fatal', waitMs: 0 };
+    ? { action: 'retry_then_switch', waitMs: 10000, dailyExhausted: false }
+    : { action: 'fatal', waitMs: 0, dailyExhausted: false };
 }
 
 function getArgValue(args, flag) {
@@ -227,6 +227,7 @@ async function analyzeHourSlotChunk({
   hourSlot,
   slotImages,
   modelChain,
+  exhaustedModels,
   mediaResolution,
   freeTier,
 }) {
@@ -259,7 +260,13 @@ async function analyzeHourSlotChunk({
   }
 
   let lastErr = null;
-  for (const modelName of modelChain) {
+  const activeChain = modelChain.filter(m => !exhaustedModels?.has(m));
+  if (activeChain.length === 0) {
+    const err = new Error('すべてのモデルが本日の日次上限(RPD)に到達しました');
+    err.code = 'ALL_MODELS_DAILY_EXHAUSTED';
+    throw err;
+  }
+  for (const modelName of activeChain) {
     const maxAttempts = 2;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -307,9 +314,14 @@ async function analyzeHourSlotChunk({
         }
         lastErr = err;
         const brief = formatErrorBrief(err);
-        const { action, waitMs } = classifyRetryableError(err);
+        const { action, waitMs, dailyExhausted } = classifyRetryableError(err);
+        if (dailyExhausted) {
+          exhaustedModels?.add(modelName);
+          console.warn(`  🛑 [${hourSlot}時] ${modelName} 本日の日次上限到達のため以後はスキップ (${brief})`);
+          break;
+        }
         if (action === 'retry_then_switch' && attempt < maxAttempts) {
-          const totalWaitMs = waitMs > 5000 ? Math.min(waitMs, 15000) : 3000;
+          const totalWaitMs = waitMs > 10000 ? Math.min(waitMs, 20000) : Math.max(waitMs, 10000);
           console.warn(
             `  ⚠️ [${hourSlot}時] ${modelName} 一時制限/障害 (${attempt}/${maxAttempts}: ${brief}) -> ${Math.round(totalWaitMs / 1000)}秒待機して同一モデル再試行`
           );
@@ -456,6 +468,13 @@ async function main() {
     const alreadyDone = existingList.some(r => r.status === 'ok');
     const isOldSchema =
       alreadyDone && !existingList.some(r => r.cloud_pattern !== undefined);
+    const hasOldSchemaRecord =
+      alreadyDone && existingList.some(r => r.status === 'ok' && r.cloud_pattern === undefined);
+    const v3OkFileNames = new Set(
+      existingList
+        .filter(r => r.status === 'ok' && Number(r.prompt_v || 0) >= CURRENT_PROMPT_VERSION)
+        .map(r => r.fileName)
+    );
     const isUpToDateV3 =
       alreadyDone &&
       existingList
@@ -464,6 +483,7 @@ async function main() {
 
     let allowedSlots = null; // null = 全スロット対象
     let upgradePriority = 9;
+    let isPartialSlotUpdate = false;
     if (isRecheckOvercast) {
       if (!alreadyDone) continue;
       allowedSlots = new Set();
@@ -474,12 +494,29 @@ async function main() {
         }
       }
       if (allowedSlots.size === 0) continue;
+      isPartialSlotUpdate = true;
     } else if (isRecheckOld) {
       if (!isOldSchema) continue;
     } else if (isUpgrade) {
-      if (isUpToDateV3) continue;
-      // 優先順: 1=未解析, 2=旧スキーマ, 3=11月以降(逆光見本影響大), 4=夏期
-      upgradePriority = !alreadyDone ? 1 : isOldSchema ? 2 : dateStr >= '2026-11-01' ? 3 : 4;
+      // 有効画像のうちまだ v3 化されていないスロットを抽出（途中再開に対応）
+      const missingV3Slots = new Set();
+      let hasValidV3Slot = false;
+      for (const item of imgs) {
+        if (item.sizeBytes < 3000) continue;
+        if (v3OkFileNames.has(item.fileName)) {
+          hasValidV3Slot = true;
+        } else {
+          missingV3Slots.add(item.hourSlot);
+        }
+      }
+      if (isUpToDateV3 && missingV3Slots.size === 0) continue;
+      if (missingV3Slots.size === 0) continue;
+      if (hasValidV3Slot) {
+        allowedSlots = missingV3Slots;
+        isPartialSlotUpdate = true;
+      }
+      // 優先順: 1=未解析(途中再開含む), 2=旧スキーマ含む, 3=11月以降(逆光見本影響大), 4=夏期
+      upgradePriority = !alreadyDone ? 1 : hasOldSchemaRecord ? 2 : dateStr >= '2026-11-01' ? 3 : 4;
     } else if (alreadyDone && !isForce && !isClear) {
       continue;
     }
@@ -509,7 +546,8 @@ async function main() {
       validCount,
       corruptCount,
       slotCount: slotMap.size,
-      isPartialSlotUpdate: Boolean(allowedSlots),
+      isPartialSlotUpdate,
+      hasResumedSlots: isUpgrade && isPartialSlotUpdate,
     });
   }
 
@@ -599,17 +637,31 @@ async function main() {
   let runThoughtsTokens = 0;
   let runCostUsd = 0;
   const failedDates = [];
+  const exhaustedModels = new Set();
+  let stopAllModelsExhausted = false;
+
+  const mergeAndSaveDayResults = async (dateStr, newItems, replaceWholeDay = false) => {
+    const prev = replaceWholeDay || !Array.isArray(results[dateStr]) ? [] : results[dateStr];
+    const replacedNames = new Set(newItems.map(it => it.fileName));
+    const merged = [...prev.filter(it => !replacedNames.has(it.fileName)), ...newItems].sort((a, b) =>
+      String(a.fileName || '').localeCompare(String(b.fileName || ''))
+    );
+    results[dateStr] = merged;
+    await fs.writeFile(RESULTS_FILE, JSON.stringify(results, null, 2), 'utf-8');
+  };
 
   for (let i = 0; i < pendingPlans.length; i++) {
+    if (stopAllModelsExhausted) break;
     const plan = pendingPlans[i];
+    const resumeNote = plan.hasResumedSlots ? '（途中再開）' : '';
     console.log(
-      `\n▶ [${i + 1}/${totalDates}] ${plan.dateStr} : ${plan.validCount}枚 / ${plan.slotCount}時間帯`
+      `\n▶ [${i + 1}/${totalDates}] ${plan.dateStr} : ${plan.validCount}枚 / ${plan.slotCount}時間帯${resumeNote}`
     );
 
-    const dateResults = [];
+    const corruptItems = [];
     for (const item of plan.imgs) {
       if (item.sizeBytes < 3000) {
-        dateResults.push({
+        corruptItems.push({
           fileName: item.fileName,
           is_sunny: false,
           summit_visible: false,
@@ -623,6 +675,8 @@ async function main() {
       }
     }
 
+    const replaceWholeDay = isForce || isClear;
+    const dayAccumItems = [...corruptItems];
     const sortedSlots = Array.from(plan.slotMap.keys()).sort();
     let failed = false;
 
@@ -638,19 +692,17 @@ async function main() {
           hourSlot: slot,
           slotImages,
           modelChain,
+          exhaustedModels,
           mediaResolution,
           freeTier,
         });
-        dateResults.push(...res.items);
+        dayAccumItems.push(...res.items);
 
-        // 部分スロット再判定時は、成功したスロットごとに既存レコードへ即マージしておく（途中中断耐性）
-        if (plan.isPartialSlotUpdate) {
-          const prev = Array.isArray(results[plan.dateStr]) ? results[plan.dateStr] : [];
-          const replacedNames = new Set(res.items.map(it => it.fileName));
-          const merged = [...prev.filter(it => !replacedNames.has(it.fileName)), ...res.items].sort((a, b) =>
-            String(a.fileName || '').localeCompare(String(b.fileName || ''))
-          );
-          results[plan.dateStr] = merged;
+        // 枠ロス防止: 成功したスロットごとに即時マージ保存（--force/--clear時は当日積算で上書き保存）
+        if (replaceWholeDay) {
+          await mergeAndSaveDayResults(plan.dateStr, dayAccumItems, true);
+        } else {
+          await mergeAndSaveDayResults(plan.dateStr, [...corruptItems, ...res.items], false);
         }
 
         const inTok = res.usageMeta?.promptTokenCount || 0;
@@ -677,25 +729,25 @@ async function main() {
           await finalizePublish({ isSync, isPush });
           return;
         }
+        if (err?.code === 'ALL_MODELS_DAILY_EXHAUSTED') {
+          console.warn(`\n🛑 ${err.message}。保存済みスロットを保持して安全終了します。`);
+          stopAllModelsExhausted = true;
+          failed = true;
+          break;
+        }
         console.error(`  ❌ ${slot}時エラー:`, err.message || err);
         failed = true;
         break;
       }
     }
 
-    if (!failed && dateResults.length > 0) {
-      if (!plan.isPartialSlotUpdate) {
-        results[plan.dateStr] = dateResults;
-      }
-      await fs.writeFile(RESULTS_FILE, JSON.stringify(results, null, 2), 'utf-8');
+    if (!failed && corruptItems.length > 0 && sortedSlots.length === 0) {
+      await mergeAndSaveDayResults(plan.dateStr, corruptItems, replaceWholeDay);
     } else if (failed) {
-      if (plan.isPartialSlotUpdate) {
-        await fs.writeFile(RESULTS_FILE, JSON.stringify(results, null, 2), 'utf-8');
-      }
       failedDates.push(plan.dateStr);
     }
 
-    if (i + 1 < pendingPlans.length) {
+    if (i + 1 < pendingPlans.length && !stopAllModelsExhausted) {
       await new Promise(r => setTimeout(r, freeTier ? 5000 : 800));
     }
   }
